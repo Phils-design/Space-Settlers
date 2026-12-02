@@ -377,6 +377,8 @@ export const CONFIG = {
   inCycles: 3,
   /** Seconds for a sapling to grow into a tree that can be felled. */
   treeGrowSec: 90,
+  /** Stone in each rock on a new map, from min to max. Rocks never grow back. */
+  rockStone: { min: 12, max: 24 },
   /** Builders give up on a site after this long with nothing to work with. */
   builderPatienceSec: 6,
   /** Idle colonists walk back to storage after this long. */
@@ -395,4 +397,8 @@ export const CONFIG = {
   maxCatchUpSec: 600,
   /** Longest road the road tool will plan in one go. */
   maxRoadTiles: 80,
+  /** A building waiting on a colonist, a carrier or goods only gets a warning label after this long. */
+  alertDelaySec: 20,
+  /** The goals checklist is shown until the Command Hub reaches this level. */
+  goalsUntilHub: 3,
 };

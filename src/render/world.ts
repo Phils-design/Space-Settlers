@@ -21,7 +21,7 @@ import {
   VertexData,
 } from '@babylonjs/core';
 import { entries } from '../sim/bag';
-import { BUILDINGS, FERRITE, GOOD_INFO, GOODS, ICE, LUMENITE, type BuildingType, type Good } from '../sim/config';
+import { BUILDINGS, CONFIG, FERRITE, GOOD_INFO, GOODS, ICE, LUMENITE, type BuildingType, type Good } from '../sim/config';
 import { rng } from '../sim/map';
 import { lv, occupancy } from '../sim/rules';
 import { byId, type Building, type GameState } from '../sim/state';
@@ -62,6 +62,8 @@ export interface PickResult {
 type PropKind = 'trunk' | 'canopyA' | 'canopyB' | 'rock' | 'lumenite' | 'ferrite' | 'ice';
 
 /** A stable pseudo-random number in 0..1 for a tile, so props don't jump around between redraws. */
+/** Stone in a rock that's drawn at full size. */
+const ROCK_FULL = (CONFIG.rockStone.min + CONFIG.rockStone.max) / 2 + 2;
 const hash = (i: number, salt = 0) => (((i * 2654435761 + salt * 40503) >>> 0) % 100000) / 100000;
 
 function part(mesh: Mesh, parent: TransformNode, mat: Mesh['material'], y: number, x = 0, z = 0) {
@@ -448,7 +450,8 @@ export class World {
         this.pushMatrix(hash(i, 8) < 0.62 ? out.canopyA : out.canopyB, p.x, p.z, scale, rot);
       }
       if (s.rocks[i] > 0) {
-        const sc = 0.55 + Math.min(1, s.rocks[i] / 10) * 0.65;
+        // Rocks shrink as they're quarried. A rock with the average amount of stone is drawn full size.
+        const sc = 0.55 + Math.min(1, s.rocks[i] / ROCK_FULL) * 0.65;
         const p = this.toWorld(tx, ty);
         this.pushMatrix(out.rock, p.x, p.z, new Vector3(sc * 1.1, sc * 0.75, sc), Quaternion.RotationYawPitchRoll(hash(i, 9) * 6, hash(i, 10), hash(i, 11)));
       }

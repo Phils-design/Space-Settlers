@@ -1,4 +1,4 @@
-import { FERRITE, ICE, LUMENITE, OPEN, type Terrain } from './config';
+import { CONFIG, FERRITE, ICE, LUMENITE, OPEN, type Terrain } from './config';
 
 export function rng(seed: number) {
   let s = seed % 2147483647;
@@ -45,9 +45,10 @@ export function generateMap(seed: number, size: number, hub: { x: number; y: num
     blob(px, py, rad, 0.55, (i) => {
       if (terrain[i] === OPEN) terrain[i] = t;
     });
+  const { min, max } = CONFIG.rockStone;
   const outcrop = (px: number, py: number, rad: number) =>
     blob(px, py, rad, 0.45, (i) => {
-      if (terrain[i] === OPEN && !rocks[i]) rocks[i] = 6 + Math.floor(r() * 7);
+      if (terrain[i] === OPEN && !rocks[i]) rocks[i] = min + Math.floor(r() * (max - min + 1));
     });
   const forest = (px: number, py: number, rad: number, density: number) =>
     blob(px, py, rad, density, (i) => {

@@ -14,8 +14,8 @@ import {
   speedUpBlocker,
   speedUpCost,
   stats,
-  storageFullOf,
 } from '../sim/game';
+import { IssueWatch } from '../sim/alerts';
 import { tileInfo } from '../sim/inspect';
 import { treesNear } from '../sim/jobs';
 import { connected } from '../sim/path';
@@ -32,6 +32,8 @@ export interface UiState {
   mode: Mode;
   selected: number | null;
   goalsMin: boolean;
+  /** The goods list under the storage chip is open. */
+  goodsOpen: boolean;
   settings: boolean;
   confirmReset: boolean;
   confirmDemolish: boolean;
@@ -116,9 +118,11 @@ export function goalList(s: GameState): [string, boolean][] {
     ['Build an Ore Mine on the rust-red ground', has('mine')],
     ['Build a Lumenite Extractor on the violet crystals', has('extractor')],
     ['Upgrade the Command Hub to level 3', lvl >= 3],
-    ['Smelt steel and make your first circuit', (s.made.circuits ?? 0) >= 1],
   ];
 }
+
+/** The goals walk a new player through the first Command Hub levels, then step aside. */
+export const showGoals = (s: GameState) => hubLevel(s) < CONFIG.goalsUntilHub;
 
 /** The goal the player is on, 1-based (one past the last when all are done). */
 export function goalStage(s: GameState): number {
@@ -145,12 +149,15 @@ export class Hud {
   private readonly toastEl = document.createElement('div');
   private readonly cache = new WeakMap<HTMLElement, string>();
   private readonly labelEls = new Map<number, HTMLDivElement>();
+  private readonly issues = new IssueWatch();
   private labelInfo: LabelInfo[] = [];
   private toastTimer = 0;
 
   constructor(root: HTMLElement, onAction: (action: string, arg?: string) => void) {
     this.top.className = 'top';
     this.goodsEl.className = 'goods';
+    // Tapping the open list folds it away again.
+    this.goodsEl.dataset.action = 'goods';
     this.goals.className = 'goals';
     this.bottom.className = 'bottom';
     this.labelLayer.className = 'labels';
@@ -182,21 +189,26 @@ export class Hud {
   render(s: GameState, ui: UiState) {
     const st = stats(s);
     const lowPower = st.powerUse > st.powerGen;
+    const anyFull = GOODS.some((g) => get(s.stock, g) >= st.storageCap);
     this.set(
       this.top,
       `<div class="res">
         <span class="chip" title="Free colonists / all colonists">${ICON.people}${st.free}<small>/${st.colonists}</small></span>
         <span class="chip${lowPower ? ' warn' : ''}" title="Power made / used">${ICON.power}${st.powerGen}<small>/${st.powerUse}</small></span>
-        <span class="chip" title="Storage holds this much of each good">${ICON.box}${n(st.storageCap)}</span>
+        <button class="chip tap${ui.goodsOpen ? ' on' : ''}${anyFull ? ' full' : ''}" data-action="goods" aria-expanded="${ui.goodsOpen}" aria-label="Goods in storage">${ICON.box}${n(st.storageCap)}<i class="chev">${ui.goodsOpen ? '▴' : '▾'}</i></button>
         <span class="chip" title="Quantum Crystals">${ICON.crystal}${s.crystals}</span>
       </div>
       <button class="iconbtn" data-action="recentre" aria-label="Recentre camera">${ICON.target}</button>
       <button class="iconbtn${ui.fbUnseen ? ' dot' : ''}" data-action="settings" aria-label="Menu">${ICON.menu}</button>`,
     );
-    this.set(this.goodsEl, this.goodsStrip(s, st.storageCap));
+    this.goodsEl.hidden = !ui.goodsOpen;
+    if (ui.goodsOpen) this.set(this.goodsEl, this.goodsList(s, st.storageCap));
     this.goodsEl.style.top = `${this.top.getBoundingClientRect().bottom + 5}px`;
-    this.renderGoals(s, ui);
-    this.goals.style.top = `${this.goodsEl.getBoundingClientRect().bottom + 6}px`;
+    this.goals.hidden = !showGoals(s);
+    if (!this.goals.hidden) {
+      this.renderGoals(s, ui);
+      this.goals.style.top = `${(ui.goodsOpen ? this.goodsEl : this.top).getBoundingClientRect().bottom + 6}px`;
+    }
     this.renderBottom(s, ui);
     this.menu.hidden = !ui.settings;
     this.set(
@@ -213,8 +225,8 @@ export class Hud {
     this.collectLabels(s, ui);
   }
 
-  /** Goods in storage. Only goods the colony can use yet are shown, so the strip grows with the colony. */
-  private goodsStrip(s: GameState, cap: number) {
+  /** Goods in storage, opened from the storage chip. Only goods the colony can use yet are listed, so it grows with the colony. */
+  private goodsList(s: GameState, cap: number) {
     const known = new Set<Good>();
     const lvl = hubLevel(s);
     for (const d of Object.values(BUILDINGS)) {
@@ -223,31 +235,31 @@ export class Hud {
       if (d.gather) known.add(d.gather.good);
     }
     for (const [g] of entries(s.stock)) known.add(g);
-    return GOODS.filter((g) => known.has(g))
+    const rows = GOODS.filter((g) => known.has(g))
       .map((g) => {
         const v = get(s.stock, g);
-        return `<span class="good${v >= cap ? ' full' : ''}${v < 1 ? ' none' : ''}" title="${GOOD_INFO[g].name}">${GOOD_ICON[g]}${n(v)}</span>`;
+        return `<span class="good${v >= cap ? ' full' : ''}${v < 1 ? ' none' : ''}">${GOOD_ICON[g]}<span class="nm">${GOOD_INFO[g].name}</span><b>${n(v)}</b></span>`;
       })
       .join('');
+    return `<div class="list">${rows}</div><p class="cap">Storage holds ${n(cap)} of each good</p>`;
   }
 
+  /** Only called while the goals are shown, so there's always a goal left: the last one hides them. */
   private renderGoals(s: GameState, ui: UiState) {
     const goals = goalList(s);
-    const first = goals.findIndex(([, d]) => !d);
-    const all = first === -1;
+    const first = Math.max(0, goals.findIndex(([, d]) => !d));
     // Older finished goals fold into one line so the current one stays in view.
-    const from = all ? goals.length : Math.max(0, first - 1);
+    const from = Math.max(0, first - 1);
     this.goals.classList.toggle('min', ui.goalsMin);
     this.set(
       this.goals,
-      `<header><h2>${all ? 'Colony thriving' : `Goal ${first + 1} of ${goals.length}`}</h2><button data-action="goals">${ui.goalsMin ? 'All goals' : 'Hide'}</button></header>
-       ${all ? '' : `<p class="current">${goals[first][0]}</p>`}
-       ${!all && from ? `<p class="earlier">${from} earlier goal${from === 1 ? '' : 's'} done</p>` : ''}
+      `<header><h2>Goal ${first + 1} of ${goals.length}</h2><button data-action="goals">${ui.goalsMin ? 'All goals' : 'Hide'}</button></header>
+       <p class="current">${goals[first][0]}</p>
+       ${from ? `<p class="earlier">${from} earlier goal${from === 1 ? '' : 's'} done</p>` : ''}
        <ol>${goals
          .slice(from)
          .map(([t, d], k) => `<li class="${d ? 'done' : from + k === first ? 'now' : ''}">${t}</li>`)
-         .join('')}</ol>
-       ${all ? '<p class="hint" style="margin-top:6px">All goals done. Keep growing, or start a new colony from the menu.</p>' : ''}`,
+         .join('')}</ol>`,
     );
   }
 
@@ -455,6 +467,8 @@ export class Hud {
   private collectLabels(s: GameState, ui: UiState) {
     const out: LabelInfo[] = [];
     const st = stats(s);
+    // Hold-ups only get a label once they've lasted a while, and not while help is on the way.
+    const issues = this.issues.update(s, s.time);
     if (ui.inspect && performance.now() < ui.inspect.until) {
       const { x, y } = ui.inspect;
       const info = tileInfo(s, x, y);
@@ -469,10 +483,10 @@ export class Hud {
     for (const b of s.buildings) {
       const d = BUILDINGS[b.type];
       const c = { tx: b.x + d.size / 2, ty: b.y + d.size / 2, h: 3.4 + d.size };
+      const warn = issues.get(b.id)?.text ?? '';
       if (b.site) {
         const p = Math.min(100, (b.site.work / Math.max(1, b.site.total)) * 100);
         const st = siteState(s, b);
-        const warn = st === 'needs-road' ? 'Needs road' : st === 'materials' ? 'No materials' : '';
         out.push({
           id: b.id,
           ...c,
@@ -486,16 +500,7 @@ export class Hud {
         if (st.powerUse > st.powerGen) out.push({ id: b.id, ...c, html: `<span class="pill warn">${ICON.power}Needs power</span>` });
         continue;
       }
-      let issue = '';
-      if (!connected(s, b)) issue = 'Needs road';
-      else if (d.workers && b.paused) issue = 'Paused';
-      else if (d.workers && b.worker == null) issue = 'No worker';
-      else if (d.workers && total(b.out) >= CONFIG.outCap) issue = storageFullOf(s, b).length ? 'Storage full' : 'Needs carriers';
-      else if (d.recipe && b.worker != null && b.progress <= 0 && entries(d.recipe.in).some(([g, v]) => get(b.inv, g) < v)) {
-        const g = entries(d.recipe.in).find(([g2, v]) => get(b.inv, g2) < v)![0];
-        issue = `Needs ${goodName(g)}`;
-      }
-      if (issue) out.push({ id: b.id, ...c, html: `<span class="pill warn">${issue}</span>` });
+      if (warn) out.push({ id: b.id, ...c, html: `<span class="pill warn">${warn}</span>` });
     }
     this.labelInfo = out;
   }

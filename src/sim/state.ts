@@ -2,6 +2,11 @@ import { BUILDINGS, CONFIG, type Bag, type BuildingType, type Good, type Terrain
 import { generateMap } from './map';
 
 export const SAVE_VERSION = 2;
+/**
+ * Rule changes that saves of the same version are brought up to date with when they load
+ * (see save.ts). 1: rocks hold twice as much stone.
+ */
+export const SAVE_PATCH = 1;
 
 export interface Point {
   x: number;
@@ -89,6 +94,8 @@ export interface Colonist {
 
 export interface GameState {
   version: number;
+  /** Which of the SAVE_PATCH changes this colony has had. Missing in saves from before patches. */
+  patch?: number;
   seed: number;
   size: number;
   /** Epoch ms of the last simulated moment. */
@@ -126,6 +133,7 @@ export function createGame(seed: number, now: number): GameState {
   const map = generateMap(seed, size, { x: hx, y: hy, size: BUILDINGS.hub.size });
   const s: GameState = {
     version: SAVE_VERSION,
+    patch: SAVE_PATCH,
     seed,
     size,
     time: now,

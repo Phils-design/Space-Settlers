@@ -279,15 +279,14 @@ export function buildingStatus(s: GameState, b: Building): string[] {
     if (d.powerUse && stats(s).powerRatio < 1) out.push(`Low power: running at ${Math.round(stats(s).powerRatio * 100)}% speed`);
     if (total(b.out) >= CONFIG.outCap) {
       const full = storageFullOf(s, b);
-      out.push(
-        full.length
-          ? `Storage is full of ${full.map(goodName).join(' and ')}. Pause this, or build a Storage Depot`
-          : 'Output full: waiting for carriers. More colonists (Habitats) means more carriers',
-      );
+      // Not a problem while a carrier is already walking over to collect.
+      if (full.length) out.push(`Storage is full of ${full.map(goodName).join(' and ')}. Pause this, or build a Storage Depot`);
+      else if (total(b.outReserved) <= 0) out.push('Output full: waiting for carriers. More colonists (Habitats) means more carriers');
     }
     if (d.recipe && b.worker != null && b.progress <= 0) {
+      // Goods already being carried in don't count as missing.
       const lacking = entries(d.recipe.in)
-        .filter(([g, n]) => get(b.inv, g) < n)
+        .filter(([g, n]) => get(b.inv, g) + get(b.incoming, g) < n)
         .map(([g]) => g);
       if (lacking.length) out.push(`Waiting for ${lacking.map(goodName).join(' and ')}`);
     }
