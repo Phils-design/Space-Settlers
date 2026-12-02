@@ -16,6 +16,7 @@ import {
   stats,
 } from '../sim/game';
 import { IssueWatch } from '../sim/alerts';
+import { BUILDING_SCALE } from '../render/scale';
 import { tileInfo } from '../sim/inspect';
 import { treesNear } from '../sim/jobs';
 import { connected } from '../sim/path';
@@ -482,7 +483,7 @@ export class Hud {
     }
     for (const b of s.buildings) {
       const d = BUILDINGS[b.type];
-      const c = { tx: b.x + d.size / 2, ty: b.y + d.size / 2, h: 3.4 + d.size };
+      const c = { tx: b.x + d.size / 2, ty: b.y + d.size / 2, h: (3.4 + d.size) * BUILDING_SCALE.y };
       const warn = issues.get(b.id)?.text ?? '';
       if (b.site) {
         const p = Math.min(100, (b.site.work / Math.max(1, b.site.total)) * 100);

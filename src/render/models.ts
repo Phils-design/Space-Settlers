@@ -52,6 +52,23 @@ function wheel(scene: Scene, root: TransformNode, mat: Mesh['material'], d: numb
   return disc;
 }
 
+/** Door size before the building is scaled up (BUILDING_SCALE): about 1.55 x 0.7 in the world, a little taller than a colonist. */
+const DOOR_H = 1.15;
+const DOOR_W = 0.62;
+
+/**
+ * A door in a frame with a light above it, standing on the front (+z) face at `z`.
+ * Every model puts its door on the +z side; the renderer turns the building so that side faces the road.
+ */
+function door(scene: Scene, m: Materials, root: TransformNode, x: number, z: number, y = 0, k = 1) {
+  const h = DOOR_H * k;
+  const w = DOOR_W * k;
+  part(box(scene, w + 0.16, h + 0.08, 0.06), root, m.metal, V(x, y + (h + 0.08) / 2, z + 0.03));
+  part(box(scene, w, h, 0.06), root, m.dark, V(x, y + h / 2, z + 0.06));
+  part(box(scene, w * 0.08, h * 0.22, 0.04), root, m.cyan, V(x + w * 0.32, y + h * 0.5, z + 0.1));
+  part(box(scene, w * 0.6, 0.07, 0.08), root, m.cyan, V(x, y + h + 0.16, z + 0.05));
+}
+
 /** Small glowing level lights along the front edge, so levels read at a glance. */
 function levelLights(scene: Scene, m: Materials, root: TransformNode, level: number, z: number, y = 0.25) {
   for (let i = 0; i < level; i++) part(MeshBuilder.CreateSphere('lvl', { diameter: 0.22, segments: 6 }, scene), root, m.cyan, V(-0.4 + i * 0.4, y, z));
@@ -60,10 +77,12 @@ function levelLights(scene: Scene, m: Materials, root: TransformNode, level: num
 const hub: ModelFn = (scene, m, level) => {
   const root = new TransformNode('hub', scene);
   const h = 1.6 + level * 0.6;
-  part(cyl(scene, h, 5.2, 8), root, m.metal, V(0, h / 2, 0));
-  part(cyl(scene, 0.25, 5.3, 8), root, level >= 3 ? m.gold : m.trim, V(0, h - 0.4, 0));
+  // Turned an eighth so a flat side faces the front, where the door is.
+  part(cyl(scene, h, 5.2, 8), root, m.metal, V(0, h / 2, 0)).rotation.y = Math.PI / 8;
+  part(cyl(scene, 0.25, 5.3, 8), root, level >= 3 ? m.gold : m.trim, V(0, h - 0.4, 0)).rotation.y = Math.PI / 8;
   dome(scene, m, root, 2.1, h);
   part(cyl(scene, 2.4, 0.8), root, m.cyan, V(0, h + 1.2, 0));
+  door(scene, m, root, 0, 2.4, 0, 1.25);
   if (level >= 2) {
     const sh = 4 + level * 1.5;
     part(cyl(scene, sh, 0.6, 8, 0.12), root, m.metal, V(0, h + 1.6 + sh / 2, 0));
@@ -116,14 +135,22 @@ const habitat: ModelFn = (scene, m, level) => {
   if (level === 1) {
     dome(scene, m, root, 1.5, 0);
     part(box(scene, 1.4, 0.7, 1), root, m.metal, V(0, 0.85, 0));
+    // An airlock porch out front.
+    part(box(scene, 0.95, 1.42, 0.55), root, m.metal, V(0, 0.71, 1.38));
+    part(box(scene, 1.0, 0.1, 0.6), root, m.trim, V(0, 1.42, 1.38));
+    door(scene, m, root, 0, 1.655);
   } else {
-    const h = level === 2 ? 1.4 : 2.6;
+    const h = level === 2 ? 1.6 : 2.6;
     part(box(scene, 2.8, h, 2.4), root, m.metal, V(-0.2, h / 2, 0));
     part(box(scene, 2.85, 0.15, 2.45), root, m.trim, V(-0.2, h - 0.3, 0));
-    for (let i = 0; i < (level === 2 ? 3 : 6); i++) {
-      const row = level === 3 && i >= 3 ? 1 : 0;
-      part(box(scene, 0.35, 0.3, 0.05), root, m.cyan, V(-1 + (i % 3) * 0.8, 0.6 + row * 1.1, 1.22));
-    }
+    // Windows either side of the door, and a second row upstairs at level 3.
+    const windows: [number, number][] = [
+      [-1.3, 0.75],
+      [-0.65, 0.75],
+      ...(level === 3 ? ([[-1.3, 1.85], [-0.65, 1.85], [0.2, 1.85]] as [number, number][]) : []),
+    ];
+    for (const [x, y] of windows) part(box(scene, 0.35, 0.3, 0.05), root, m.cyan, V(x, y, 1.22));
+    door(scene, m, root, 0.2, 1.2);
     dome(scene, m, root, 1, h, -0.2, 0);
     if (level === 3) {
       dome(scene, m, root, 0.7, 0, 1.45, 1.3);
@@ -152,19 +179,27 @@ const depot: ModelFn = (scene, m, level) => {
     const h = 2 + level * 0.6 + (i === 1 ? 0.5 : 0);
     part(cyl(scene, h, 1.5, 18), root, m.metal, V(x, h / 2, z));
     part(MeshBuilder.CreateSphere('cap', { diameter: 1.5, slice: 0.5, segments: 12 }, scene), root, m.trim, V(x, h, z));
-    part(cyl(scene, 0.15, 1.55, 18), root, m.cyan, V(x, h * 0.6, z));
+    part(cyl(scene, 0.15, 1.55, 18), root, m.cyan, V(x, Math.max(h * 0.6, DOOR_H + 0.45), z));
   });
-  for (let i = 0; i < 3; i++) part(box(scene, 0.5, 0.5, 0.5), root, m.crate, V(-1.4 + i * 0.55, 0.25, 1.5));
+  // The door goes in the front-most silo.
+  const [fx, fz] = spots.reduce((a, b) => (b[1] > a[1] ? b : a));
+  door(scene, m, root, fx, fz + 0.72);
+  for (const [x, y, z] of [
+    [1.35, 0.25, 1.0],
+    [1.35, 0.25, 1.5],
+    [1.35, 0.75, 1.25],
+  ])
+    part(box(scene, 0.5, 0.5, 0.5), root, m.crate, V(x, y, z));
   return root;
 };
 
 const lumber: ModelFn = (scene, m, level) => {
   const root = new TransformNode('lumber', scene);
   const w = 2 + level * 0.2;
-  part(box(scene, w, 1.3, 1.7), root, m.wood, V(-0.5, 0.65, -0.5));
-  gable(scene, m, root, w + 0.3, 2.1, 1.6, -0.5, -0.5);
-  part(box(scene, 0.45, 0.8, 0.05), root, m.dark, V(-0.5, 0.4, 0.37));
-  part(MeshBuilder.CreateSphere('lamp', { diameter: 0.22, segments: 6 }, scene), root, m.cyan, V(0.0, 1.05, 0.38));
+  part(box(scene, w, 1.55, 1.7), root, m.wood, V(-0.5, 0.775, -0.5));
+  gable(scene, m, root, w + 0.3, 2.1, 1.85, -0.5, -0.5);
+  door(scene, m, root, -0.5, 0.35);
+  part(MeshBuilder.CreateSphere('lamp', { diameter: 0.22, segments: 6 }, scene), root, m.cyan, V(0.25, 1.2, 0.4));
   // Log pile grows with level.
   const logs = 2 + level;
   for (let i = 0; i < logs; i++) {
@@ -180,8 +215,9 @@ const lumber: ModelFn = (scene, m, level) => {
 
 const quarry: ModelFn = (scene, m, level) => {
   const root = new TransformNode('quarry', scene);
-  part(box(scene, 1.6, 1.2, 1.4), root, m.dark, V(-0.9, 0.6, -0.9));
-  part(box(scene, 1.65, 0.12, 1.45), root, m.trim, V(-0.9, 1.25, -0.9));
+  part(box(scene, 1.6, 1.5, 1.4), root, m.dark, V(-0.9, 0.75, -0.9));
+  part(box(scene, 1.65, 0.12, 1.45), root, m.trim, V(-0.9, 1.55, -0.9));
+  door(scene, m, root, -0.9, -0.2);
   // Crane.
   const mast = 2.6 + level * 0.4;
   part(cyl(scene, mast, 0.22, 8), root, m.metal, V(0.8, mast / 2, -0.8));
@@ -199,8 +235,9 @@ const quarry: ModelFn = (scene, m, level) => {
 
 const sawmill: ModelFn = (scene, m, level) => {
   const root = new TransformNode('sawmill', scene);
-  part(box(scene, 2.8, 1.5, 2), root, m.wood, V(-0.3, 0.75, -0.6));
-  part(box(scene, 3, 0.14, 2.2), root, m.roof, V(-0.3, 1.57, -0.6));
+  part(box(scene, 2.8, 1.6, 2), root, m.wood, V(-0.3, 0.8, -0.6));
+  part(box(scene, 3, 0.14, 2.2), root, m.roof, V(-0.3, 1.67, -0.6));
+  door(scene, m, root, -1.2, 0.4);
   part(box(scene, 1.6, 0.6, 0.8), root, m.dark, V(0.2, 0.3, 1.1));
   wheel(scene, root, m.metal, 1.1, V(0.2, 0.75, 1.1), 6);
   for (let i = 0; i < 2 + level; i++) part(box(scene, 1.8, 0.1, 0.4), root, m.wood, V(-1.0, 0.06 + i * 0.12, 1.5));
@@ -213,15 +250,16 @@ const forester: ModelFn = (scene, m, level) => {
   const root = new TransformNode('forester', scene);
   dome(scene, m, root, 1.1, 0, -0.7, -0.6);
   part(MeshBuilder.CreateSphere('sprout', { diameter: 0.9, segments: 8 }, scene), root, m.canopyA, V(-0.7, 0.8, -0.6));
-  part(box(scene, 1.2, 1, 1.1), root, m.wood, V(1.0, 0.5, -1.0));
-  gable(scene, m, root, 1.4, 1.4, 1.25, 1.0, -1.0);
+  part(box(scene, 1.2, 1.5, 1.1), root, m.wood, V(1.0, 0.75, -1.0));
+  gable(scene, m, root, 1.4, 1.4, 1.75, 1.0, -1.0);
+  door(scene, m, root, 1.0, -0.45);
   for (let i = 0; i < 2 + level; i++) {
     const x = -1.3 + i * 0.7;
     part(cyl(scene, 0.3, 0.35, 8), root, m.dark, V(x, 0.15, 1.3));
     part(cyl(scene, 0.6, 0.3, 6, 0), root, m.leaf, V(x, 0.6, 1.3));
     part(MeshBuilder.CreateSphere('bud', { diameter: 0.16, segments: 4 }, scene), root, m.cyan, V(x, 0.95, 1.3));
   }
-  part(cyl(scene, 0.8, 0.6, 12), root, m.ice, V(1.4, 0.4, 0.5));
+  part(cyl(scene, 0.8, 0.6, 12), root, m.ice, V(1.5, 0.4, 0.75));
   return root;
 };
 
@@ -236,6 +274,10 @@ const icedrill: ModelFn = (scene, m, level) => {
   bit.metadata = { spin: 4 };
   part(cyl(scene, 1.6, 1.3, 16), root, m.ice, V(0.9, 1.1, 0.8));
   part(cyl(scene, 0.12, 1.36, 16), root, m.metal, V(0.9, 1.9, 0.8));
+  // The driller's control hut.
+  part(box(scene, 1.1, 1.5, 0.9), root, m.metal, V(-1.05, 0.3 + 0.75, 0.95));
+  part(box(scene, 1.15, 0.1, 0.95), root, m.trim, V(-1.05, 1.85, 0.95));
+  door(scene, m, root, -1.05, 1.4, 0.3);
   const pipe = part(cyl(scene, 1.8, 0.16, 8), root, m.metal, V(0.15, 1.6, 0.1));
   pipe.rotation.z = Math.PI / 2;
   pipe.rotation.y = -0.8;
@@ -254,6 +296,10 @@ const farm: ModelFn = (scene, m, level) => {
     rib.rotation.z = Math.PI / 2;
     rib.scaling = V(0.95, 1, 1.35);
   }
+  // An airlock into the glasshouse.
+  part(box(scene, 0.85, 1.42, 0.5), root, m.metal, V(-1.05, 0.71, 1.35));
+  part(box(scene, 0.9, 0.1, 0.55), root, m.trim, V(-1.05, 1.42, 1.35));
+  door(scene, m, root, -1.05, 1.6);
   part(cyl(scene, 0.9, 0.6, 12), root, m.ice, V(1.4, 0.45, 1.5));
   if (level >= 2) part(cyl(scene, 0.9, 0.6, 12), root, m.ice, V(0.7, 0.45, 1.5));
   levelLights(scene, m, root, level, 1.5, 0.3);
@@ -275,8 +321,12 @@ const mine: ModelFn = (scene, m, level) => {
     leg.rotation.z = x < 0 ? -0.12 : 0.12;
   }
   wheel(scene, root, m.trim, 1.1, V(-0.4, h, -0.4), 2, true);
+  // The shaft entrance, with rails running out to the ore cart.
+  part(box(scene, 0.9, 1.5, 0.9), root, m.dark, V(-1.3, 0.75, 1.0));
+  gable(scene, m, root, 1.0, 1.0, 1.65, -1.3, 1.0);
+  door(scene, m, root, -1.3, 1.45);
   part(box(scene, 0.8, 0.5, 0.6), root, m.rust, V(1.1, 0.4, 1.0));
-  part(box(scene, 2.6, 0.06, 0.12), root, m.dark, V(0.3, 0.05, 1.0));
+  part(box(scene, 2.4, 0.06, 0.12), root, m.dark, V(0.4, 0.05, 1.0));
   for (let i = 0; i < 3 + level; i++) {
     const r = part(MeshBuilder.CreatePolyhedron('ore', { type: 2, size: 0.28 }, scene), root, m.rust, V(1.3 - (i % 3) * 0.35, 0.2 + Math.floor(i / 3) * 0.25, -1.1 + (i % 2) * 0.3));
     r.rotation.y = i;
@@ -299,10 +349,11 @@ const extractor: ModelFn = (scene, m, level) => {
   drill.metadata = { spin: 3 };
   part(MeshBuilder.CreateBox('head', { size: 0.6 }, scene), root, m.dark, V(0, h, 0));
   part(MeshBuilder.CreateSphere('beacon', { diameter: 0.35 }, scene), root, m.mag, V(0, h + 0.45, 0));
-  part(box(scene, 1, 0.8, 1), root, m.dark, V(1.3, 0.4, 1.3));
-  part(MeshBuilder.CreatePolyhedron('gem', { type: 1, size: 0.3 }, scene), root, m.vio, V(1.3, 1.0, 1.3));
+  part(box(scene, 1, 1.5, 1), root, m.dark, V(1.3, 0.75, 1.15));
+  door(scene, m, root, 1.3, 1.65);
+  part(MeshBuilder.CreatePolyhedron('gem', { type: 1, size: 0.3 }, scene), root, m.vio, V(1.3, 1.8, 1.15));
   if (level >= 2) {
-    const arm = part(box(scene, 2.4, 0.12, 0.4), root, m.metal, V(0.5, 1.2, 1.3));
+    const arm = part(box(scene, 2.4, 0.12, 0.4), root, m.metal, V(0.5, 1.6, 1.15));
     arm.rotation.z = 0.5;
   }
   if (level >= 3) part(cyl(scene, 2, 0.9, 16), root, m.metal, V(-1.3, 1, 1.3));
@@ -338,7 +389,10 @@ const smelter: ModelFn = (scene, m, level) => {
   const ch = 3 + level * 0.5;
   part(cyl(scene, ch, 0.6, 10, 0.45), root, m.metal, V(-1.1, ch / 2 + 0.5, -1.1));
   part(cyl(scene, 0.2, 0.7, 10), root, m.furnace, V(-1.1, ch + 0.55, -1.1));
-  for (let i = 0; i < 2 + level; i++) part(box(scene, 0.55, 0.18, 0.28), root, m.metal, V(1.2, 0.09 + Math.floor(i / 2) * 0.18, 1.0 + (i % 2) * 0.32));
+  part(box(scene, 0.9, 1.5, 0.7), root, m.metal, V(0.95, 0.75, 0.5));
+  part(box(scene, 0.95, 0.1, 0.75), root, m.trim, V(0.95, 1.55, 0.5));
+  door(scene, m, root, 0.95, 0.85);
+  for (let i = 0; i < 2 + level; i++) part(box(scene, 0.55, 0.18, 0.28), root, m.metal, V(-1.25, 0.09 + Math.floor(i / 2) * 0.18, 1.05 + (i % 2) * 0.32));
   levelLights(scene, m, root, level, 1.6, 0.25);
   return root;
 };
@@ -348,11 +402,12 @@ const fabricator: ModelFn = (scene, m, level) => {
   part(box(scene, 3, 1.6, 2.4), root, m.white, V(0, 0.8, -0.4));
   for (const y of [0.5, 1.1]) part(box(scene, 3.02, 0.07, 2.42), root, m.cyan, V(0, y, -0.4));
   part(box(scene, 1.2, 0.8, 0.05), root, m.panel, V(-0.6, 0.8, 0.82));
+  door(scene, m, root, 0.85, 0.8);
   part(cyl(scene, 1.2, 0.12, 6), root, m.metal, V(1, 2.2, -1));
   const dish = part(MeshBuilder.CreateSphere('dish', { diameter: 1.1, slice: 0.5, segments: 12 }, scene), root, m.white, V(1, 2.8, -1));
   dish.rotation.x = Math.PI + 0.5;
   dish.scaling.y = 0.4;
-  if (level >= 2) part(box(scene, 1, 0.8, 1), root, m.white, V(1.2, 0.4, 1.2));
+  if (level >= 2) part(box(scene, 1, 0.8, 0.9), root, m.white, V(-1.0, 0.4, 1.3));
   levelLights(scene, m, root, level, 0.85, 1.4);
   return root;
 };

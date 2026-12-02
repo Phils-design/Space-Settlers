@@ -29,6 +29,7 @@ import { territory } from '../sim/territory';
 import { CameraControls } from './controls';
 import { makeMaterials, type Materials } from './materials';
 import { MODELS, colonistLook, colonistModel, colonistParts, toolModel, TOOL_GRIP, type ColonistParts, type ColonistRig, type ToolKind } from './models';
+import { BUILDING_SCALE, COLONIST_SCALE } from './scale';
 
 /** World units per tile. */
 export const TILE = 2;
@@ -61,10 +62,50 @@ export interface PickResult {
 
 type PropKind = 'trunk' | 'canopyA' | 'canopyB' | 'rock' | 'lumenite' | 'ferrite' | 'ice';
 
-/** A stable pseudo-random number in 0..1 for a tile, so props don't jump around between redraws. */
 /** Stone in a rock that's drawn at full size. */
 const ROCK_FULL = (CONFIG.rockStone.min + CONFIG.rockStone.max) / 2 + 2;
+/** A stable pseudo-random number in 0..1 for a tile, so props don't jump around between redraws. */
 const hash = (i: number, salt = 0) => (((i * 2654435761 + salt * 40503) >>> 0) % 100000) / 100000;
+
+/**
+ * Which way a building's front (where its door is) should face: the side with the most road beside it,
+ * since that's where colonists come and go. Without a road it faces the Command Hub.
+ * Returned as a turn about the vertical axis; models are built facing +z (south on the map).
+ */
+export function facing(s: GameState, x: number, y: number, n: number): number {
+  const road = (tx: number, ty: number) => (tx >= 0 && ty >= 0 && tx < s.size && ty < s.size && s.roads[ty * s.size + tx] ? 1 : 0);
+  // North first: on ties, the front faces the default camera.
+  const sides = [
+    { turn: Math.PI, dx: 0, dy: -1, roads: 0 },
+    { turn: Math.PI / 2, dx: 1, dy: 0, roads: 0 },
+    { turn: -Math.PI / 2, dx: -1, dy: 0, roads: 0 },
+    { turn: 0, dx: 0, dy: 1, roads: 0 },
+  ];
+  for (let i = 0; i < n; i++) {
+    sides[0].roads += road(x + i, y - 1);
+    sides[1].roads += road(x + n, y + i);
+    sides[2].roads += road(x - 1, y + i);
+    sides[3].roads += road(x + i, y + n);
+  }
+  let best = sides[0];
+  for (const side of sides) if (side.roads > best.roads) best = side;
+  if (best.roads > 0) return best.turn;
+  const h = s.buildings.find((b) => b.type === 'hub');
+  if (!h) return Math.PI;
+  const hx = h.x + 1.5 - (x + n / 2);
+  const hy = h.y + 1.5 - (y + n / 2);
+  if (Math.abs(hx) < 0.01 && Math.abs(hy) < 0.01) return Math.PI;
+  if (Math.abs(hx) > Math.abs(hy)) return hx > 0 ? Math.PI / 2 : -Math.PI / 2;
+  return hy > 0 ? 0 : Math.PI;
+}
+
+/** Draws a building model at BUILDING_SCALE, turned to face `turn`. */
+function placeModel(model: TransformNode, parent: TransformNode, turn: number) {
+  model.parent = parent;
+  model.scaling = new Vector3(BUILDING_SCALE.xz, BUILDING_SCALE.y, BUILDING_SCALE.xz);
+  model.rotation.y = turn;
+  return model;
+}
 
 function part(mesh: Mesh, parent: TransformNode, mat: Mesh['material'], y: number, x = 0, z = 0) {
   mesh.parent = parent;
@@ -91,7 +132,7 @@ export class World {
   private readonly selectRing: Mesh;
   private readonly radiusRing: Mesh;
   private readonly anchor: Mesh;
-  private ghost: { type: BuildingType; node: TransformNode; pad: Mesh } | null = null;
+  private ghost: { type: BuildingType; node: TransformNode; model: TransformNode; pad: Mesh } | null = null;
   private seen = { roads: -1, nature: -1, ground: -1 };
   private spinners: TransformNode[] = [];
 
@@ -107,7 +148,8 @@ export class World {
     this.m = makeMaterials(scene);
 
     const cam = (this.camera = new ArcRotateCamera('cam', -Math.PI / 2.6, 0.92, 64, Vector3.Zero(), scene));
-    cam.lowerRadiusLimit = 12;
+    // Close enough to see the crew at work.
+    cam.lowerRadiusLimit = 8;
     cam.upperRadiusLimit = 150;
     cam.lowerBetaLimit = 0.3;
     cam.upperBetaLimit = 1.3;
@@ -497,11 +539,12 @@ export class World {
     let changed = false;
     for (const b of s.buildings) {
       seen.add(b.id);
-      const key = `${b.type}:${b.level}:${b.site ? b.site.toLevel : 0}`;
+      const turn = facing(s, b.x, b.y, BUILDINGS[b.type].size);
+      const key = `${b.type}:${b.level}:${b.site ? b.site.toLevel : 0}:${turn}`;
       let view = this.buildings.get(b.id);
       if (!view || view.key !== key) {
         view?.node.dispose();
-        view = this.makeBuilding(b, key);
+        view = this.makeBuilding(b, key, turn);
         this.buildings.set(b.id, view);
         changed = true;
       }
@@ -534,23 +577,24 @@ export class World {
     }
   }
 
-  private makeBuilding(b: Building, key: string): BuildingView {
+  private makeBuilding(b: Building, key: string, turn: number): BuildingView {
     const def = BUILDINGS[b.type];
     const root = new TransformNode('b' + b.id, this.scene);
     root.position = this.toWorld(b.x + def.size / 2, b.y + def.size / 2);
     let rising: TransformNode | undefined;
-    if (b.level > 0) MODELS[b.type](this.scene, this.m, b.level).parent = root;
+    if (b.level > 0) placeModel(MODELS[b.type](this.scene, this.m, b.level), root, turn);
     if (b.site) {
       const w = def.size * TILE * 0.9;
       if (b.level === 0) {
         part(MeshBuilder.CreateBox('slab', { width: w, height: 0.2, depth: w }, this.scene), root, this.m.dark, 0.1);
         rising = new TransformNode('rising', this.scene);
         rising.parent = root;
-        MODELS[b.type](this.scene, this.m, 1).parent = rising;
+        placeModel(MODELS[b.type](this.scene, this.m, 1), rising, turn);
         rising.setEnabled(false);
       }
-      const sc = MeshBuilder.CreateBox('scaffold', { width: w, height: 3.2, depth: w }, this.scene);
-      sc.position.y = 1.6;
+      const sh = 3.2 * BUILDING_SCALE.y;
+      const sc = MeshBuilder.CreateBox('scaffold', { width: w, height: sh, depth: w }, this.scene);
+      sc.position.y = sh / 2;
       sc.material = this.m.scaffold;
       sc.parent = root;
       for (const [x, z] of [
@@ -559,7 +603,7 @@ export class World {
         [-1, 1],
         [1, 1],
       ]) {
-        part(MeshBuilder.CreateCylinder('pole', { height: 3.4, diameter: 0.12, tessellation: 6 }, this.scene), root, this.m.trim, 1.7, (x * w) / 2, (z * w) / 2);
+        part(MeshBuilder.CreateCylinder('pole', { height: sh + 0.2, diameter: 0.12, tessellation: 6 }, this.scene), root, this.m.trim, (sh + 0.2) / 2, (x * w) / 2, (z * w) / 2);
       }
     }
     for (const mesh of root.getChildMeshes(false)) {
@@ -598,7 +642,7 @@ export class World {
       let v = this.colonists.get(c.id);
       if (!v) {
         const rig = colonistModel(this.scene, this.parts, colonistLook(c.id));
-        rig.root.scaling.setAll(1.65);
+        rig.root.scaling.setAll(COLONIST_SCALE);
         v = { ...rig, lx: c.x, ly: c.y, phase: (c.id * 1.7) % 6 };
         this.colonists.set(c.id, v);
       }
@@ -699,7 +743,8 @@ export class World {
 
   // ---------- overlays ----------
 
-  setGhost(type: BuildingType | null, x = 0, y = 0, ok = false) {
+  /** The see-through building shown while placing one. `turn` is which way it would face (see facing()). */
+  setGhost(type: BuildingType | null, x = 0, y = 0, ok = false, turn = Math.PI) {
     if (!type) {
       this.ghost?.node.dispose();
       this.ghost = null;
@@ -708,8 +753,7 @@ export class World {
     if (!this.ghost || this.ghost.type !== type) {
       this.ghost?.node.dispose();
       const node = new TransformNode('ghost', this.scene);
-      const model = MODELS[type](this.scene, this.m, 1);
-      model.parent = node;
+      const model = placeModel(MODELS[type](this.scene, this.m, 1), node, turn);
       model.getChildMeshes().forEach((mm) => {
         mm.visibility = 0.55;
         mm.isPickable = false;
@@ -718,8 +762,9 @@ export class World {
       const pad = MeshBuilder.CreateBox('pad', { width: w, height: 0.08, depth: w }, this.scene);
       pad.parent = node;
       pad.isPickable = false;
-      this.ghost = { type, node, pad };
+      this.ghost = { type, node, model, pad };
     }
+    this.ghost.model.rotation.y = turn;
     const n = BUILDINGS[type].size;
     this.ghost.node.position = this.toWorld(x + n / 2, y + n / 2, 0.05);
     this.ghost.pad.material = ok ? this.m.ghostOk : this.m.ghostBad;

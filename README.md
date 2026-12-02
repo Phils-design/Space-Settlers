@@ -55,6 +55,6 @@ The game is hosted on Netlify (`netlify.toml`): build `npm run build`, publish `
   - `jobs.ts` colonist jobs: building, hauling, working.
   - `path.ts` walking routes. `roads.ts` road planning.
   - `rules.ts` placement and stats. `game.ts` player actions and the simulation step.
-- `src/render/` Babylon.js scene, stand-in models made from primitives (to be replaced by Blender `.glb` models), colonists carrying crates.
+- `src/render/` Babylon.js scene, stand-in models made from primitives (to be replaced by Blender `.glb` models), colonists carrying crates. Each building turns its door towards its road, and `scale.ts` sets how big buildings and colonists are drawn, so colonists fit through the doors.
 - `src/ui/` the touch HUD: goods, goals, build menu, road tool, building and site panels.
 - `tests/` Vitest tests for the rules, and `playthrough.test.ts`, a scripted player that plays the goals on real maps and logs how long each step takes.

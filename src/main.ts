@@ -1,5 +1,5 @@
 import './style.css';
-import { World } from './render/world';
+import { World, facing } from './render/world';
 import { BUILDINGS, type BuildingType } from './sim/config';
 import { advance, bestSpot, canPlace, cancelSite, demolish, hubLevel, placeBuilding, speedUp, startUpgrade, togglePause } from './sim/game';
 import { connected } from './sim/path';
@@ -342,7 +342,7 @@ world.engine.runRenderLoop(() => {
   const selected = m.kind === 'view' && ui.selected != null ? byId(state, ui.selected) ?? null : null;
   if (ui.selected != null && !byId(state, ui.selected)) select(null);
   if (m.kind === 'place') {
-    world.setGhost(m.type, m.x, m.y, canPlace(state, m.type, m.x, m.y).ok);
+    world.setGhost(m.type, m.x, m.y, canPlace(state, m.type, m.x, m.y).ok, facing(state, m.x, m.y, BUILDINGS[m.type].size));
     world.setRadius(m.type, m.x, m.y, 1);
   } else {
     world.setGhost(null);
