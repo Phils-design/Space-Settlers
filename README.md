@@ -29,7 +29,10 @@ Players report bugs and ideas from the game menu (**Report a bug or idea**). Rep
 
 - Each report can carry game details: version, Command Hub level (`diag.level`), the goal the player is on (`diag.stage`, 1-based) and seconds played in this colony (`diag.playtime`).
 - The device keeps the keys of its last 30 reports and asks `/api/fbstatus` how they fared, so the panel shows the status, the ship note and Phil's reply. News also shows as a toast and a dot on the menu button.
-- **Developer key**: at the bottom of the panel Phil can paste his admin key. It is kept in this device's `localStorage` only and sent as `dk` with his reports, which the console then files as approved. It is never in the repo.
+- **Developer key**: at the bottom of the panel Phil can paste his admin key. It is kept in this device's `localStorage` only and sent as `dk` with his reports, which the console then files as approved. It is never in the repo or the shipped game.
+  - The key is checked with the console when it's saved (`GET /api/push` with the `X-Admin-Key` header, the console's one read-only, admin-only call; the reader key is refused). A key the console refuses isn't saved.
+  - A saved key is checked again when the panel opens (at most every 10 minutes) and on every send, so a key changed on the console shows up as "no longer accepted" in the panel.
+  - Storage belongs to one browser: on iPhone, Safari and the Home Screen icon each need the key entered once.
 - Only cards Phil has approved (`st === 'ok'`) are built.
 
 ## Running it

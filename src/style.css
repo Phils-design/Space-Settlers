@@ -180,6 +180,8 @@ button:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
 .fb .fb-msg { color: var(--teal); }
 .fb .fb-msg.bad { color: var(--red); }
 .fb .fb-dev-on { color: var(--violet); }
+.fb .fb-dev-on.bad { color: var(--red); }
+.fb .fb-dev-tag { color: var(--violet); }
 .fb .actions .btn { width: 100%; }
 .fb .link { background: none; border: 0; padding: 2px 0; color: var(--teal); font-size: 12.5px; text-align: left; }
 .fb .fb-head { display: flex; align-items: baseline; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 10px; }
