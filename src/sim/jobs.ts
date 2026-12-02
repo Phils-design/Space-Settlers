@@ -1,9 +1,10 @@
 import { add, entries, get, goodsOf, total } from './bag';
 import { BUILDINGS, CONFIG, OPEN, type Good } from './config';
-import { buildingDist, centre, distTo, routeTo, type Arrive } from './path';
+import { around, nearestDoor, stepIn, stepOut, wayIn, wayOut } from './doors';
+import { buildingDist, centre, distTo, pathLength, routeTo, type Arrive } from './path';
 import { isStorage, lv, occupancy, stats } from './rules';
 import { territory } from './territory';
-import { byId, hub, type Building, type Colonist, type GameState, type HaulDest, type Job, type Site, type Waypoint } from './state';
+import { byId, hub, type Building, type Colonist, type GameState, type HaulDest, type Job, type Point, type Site, type Waypoint } from './state';
 
 // Colonists pick up jobs in a fixed order of priority:
 //   1. builders for construction sites that have work ready,
@@ -21,21 +22,38 @@ export function workAllowed(st: Site): number {
 
 // ---------- small helpers ----------
 
+/**
+ * Sets a colonist walking. A colonist inside a building steps out of its door, where every path
+ * from inside starts (see wayOut), so they never appear through a wall.
+ */
 function setPath(c: Colonist, path: Waypoint[], offRoad = false) {
-  if (c.inside != null && path.length) c.inside = undefined;
+  if (c.inside != null && path.length) {
+    c.inside = undefined;
+    c.x = path[0].x;
+    c.y = path[0].y;
+  }
   c.path = path;
   c.offRoad = offRoad;
   c.idle = 0;
 }
 
+/** Into a building. Their walk there ends in its doorway (see wayIn), and that's where they'll stand. */
 function enter(c: Colonist, b: Building) {
-  const p = centre(b);
   c.inside = b.id;
-  c.x = p.x;
-  c.y = p.y;
   c.tile = -1;
   c.path = [];
   c.offRoad = false;
+}
+
+/**
+ * Cross-country into a building, for colonists the roads can't take: out of the building they're in
+ * (if any), round anything in the way, and in by the door.
+ */
+function crossTo(s: GameState, c: Colonist, to: Building): Waypoint[] {
+  const from = c.inside != null ? byId(s, c.inside) : undefined;
+  const door = from && nearestDoor(s, from, centre(to));
+  const out = door ? stepOut(door) : [];
+  return [...out, ...wayIn(s, to, door ? door.porch : c)];
 }
 
 /** Ends a colonist's job where they stand. Anything they carry goes back into stock. */
@@ -184,7 +202,7 @@ function redirectToStore(s: GameState, c: Colonist, job: Extract<Job, { kind: 'h
     setPath(c, path);
   } else {
     job.to = hub(s).id;
-    setPath(c, [centre(hub(s))], true);
+    setPath(c, crossTo(s, c, hub(s)), true);
   }
 }
 
@@ -277,28 +295,53 @@ function updateBuild(s: GameState, c: Colonist, job: Extract<Job, { kind: 'build
 const isReserved = (s: GameState, node: number, self: Colonist) =>
   s.colonists.some((o) => o !== self && o.job?.kind === 'work' && o.job.node === node);
 
-/** Nearest grown tree or rock within reach of a gatherer's hut. */
+/** How many of the closest spots (as the crow flies) are compared by the walk to them, round buildings. */
+const SHORTLIST = 5;
+
+/**
+ * Of some tiles scored by distance as the crow flies (plus any extra), the one with the shortest walk
+ * from `from` once buildings in the way are walked round (plus the same extra).
+ */
+function shortestWalk(s: GameState, from: Point, picks: { i: number; score: number; extra: number }[]): number {
+  picks.sort((a, b) => a.score - b.score);
+  let best = -1;
+  let bs = Infinity;
+  for (const p of picks.slice(0, SHORTLIST)) {
+    if (p.score >= bs) break;
+    const to = { x: (p.i % s.size) + 0.5, y: Math.floor(p.i / s.size) + 0.5 };
+    const score = pathLength(from, [...around(s, from, to), to]) + p.extra;
+    if (score < bs) {
+      bs = score;
+      best = p.i;
+    }
+  }
+  return best;
+}
+
+/**
+ * Nearest grown tree or rock within reach of a gatherer's hut. Reach is measured from the hut's centre;
+ * the pick is the one with the shortest walk from its door. Without `self`, it only says whether there is one.
+ */
 export function findNode(s: GameState, b: Building, self?: Colonist): number {
   const d = BUILDINGS[b.type];
   if (!d.gather) return -1;
   const r = lv(d.gather.radius, b.level || 1);
   const c = centre(b);
+  const door = nearestDoor(s, b).porch;
   const land = territory(s);
-  let best = -1;
-  let bd = Infinity;
+  const picks: { i: number; score: number; extra: number }[] = [];
   for (let y = Math.max(0, Math.floor(c.y - r)); y <= Math.min(s.size - 1, Math.ceil(c.y + r)); y++) {
     for (let x = Math.max(0, Math.floor(c.x - r)); x <= Math.min(s.size - 1, Math.ceil(c.x + r)); x++) {
       const i = y * s.size + x;
       if (!land[i]) continue;
       if (d.gather.node === 'tree' ? s.trees[i] < 100 : s.rocks[i] <= 0) continue;
-      const dist = Math.hypot(x + 0.5 - c.x, y + 0.5 - c.y);
-      if (dist > r || dist >= bd) continue;
-      if (self && isReserved(s, i, self)) continue;
-      bd = dist;
-      best = i;
+      if (Math.hypot(x + 0.5 - c.x, y + 0.5 - c.y) > r) continue;
+      if (!self) return i;
+      if (isReserved(s, i, self)) continue;
+      picks.push({ i, score: Math.hypot(x + 0.5 - door.x, y + 0.5 - door.y), extra: 0 });
     }
   }
-  return best;
+  return shortestWalk(s, door, picks);
 }
 
 /** Trees (grown or growing) within a forester's reach. */
@@ -315,7 +358,8 @@ export function treesNear(s: GameState, b: Building, r: number) {
 
 /**
  * A free patch of ground for a sapling, keeping clear of roads and buildings.
- * With `near`, it picks the spot closest to that point (the next sapling of a trip) instead of the hut.
+ * It picks a spot a short walk from the hut's door, or with `near`, from that point (the next sapling of a trip).
+ * Without `self`, it only says whether there is one.
  */
 export function findPlantSpot(s: GameState, b: Building, self?: Colonist, near?: Waypoint): number {
   const d = BUILDINGS[b.type];
@@ -323,11 +367,11 @@ export function findPlantSpot(s: GameState, b: Building, self?: Colonist, near?:
   const r = lv(d.plant.radius, b.level || 1);
   if (treesNear(s, b, r) >= d.plant.maxTrees) return -1;
   const c = centre(b);
+  const door = near ?? nearestDoor(s, b).porch;
   const occ = occupancy(s);
   const land = territory(s);
   const clear = (i: number) => !occ[i] && !s.roads[i];
-  let best = -1;
-  let bs = Infinity;
+  const picks: { i: number; score: number; extra: number }[] = [];
   for (let y = Math.max(1, Math.floor(c.y - r)); y <= Math.min(s.size - 2, Math.ceil(c.y + r)); y++) {
     for (let x = Math.max(1, Math.floor(c.x - r)); x <= Math.min(s.size - 2, Math.ceil(c.x + r)); x++) {
       const i = y * s.size + x;
@@ -335,15 +379,14 @@ export function findPlantSpot(s: GameState, b: Building, self?: Colonist, near?:
       if (!clear(i - 1) || !clear(i + 1) || !clear(i - s.size) || !clear(i + s.size)) continue;
       const dist = Math.hypot(x + 0.5 - c.x, y + 0.5 - c.y);
       if (dist > r || dist < 2) continue;
+      if (!self) return i;
+      if (isReserved(s, i, self)) continue;
       // A little deterministic scatter so groves look natural.
-      const from = near ? Math.hypot(x + 0.5 - near.x, y + 0.5 - near.y) : dist;
-      const score = from + (((i * 2654435761) >>> 0) / 4294967296) * 2.5;
-      if (score >= bs || (self && isReserved(s, i, self))) continue;
-      bs = score;
-      best = i;
+      const extra = (((i * 2654435761) >>> 0) / 4294967296) * 2.5;
+      picks.push({ i, score: Math.hypot(x + 0.5 - door.x, y + 0.5 - door.y) + extra, extra });
     }
   }
-  return best;
+  return shortestWalk(s, door, picks);
 }
 
 /** Stand beside a tree or rock rather than inside it. */
@@ -370,22 +413,26 @@ function updateWork(s: GameState, c: Colonist, job: Extract<Job, { kind: 'work' 
         job.timer = CONFIG.gatherRestSec;
       }
       return;
-    case 'inside': {
+    case 'inside':
+    case 'yard': {
       if ((!d.gather && !d.plant) || b.site) return;
       job.timer -= dt;
       if (job.timer > 0) return;
-      if (d.gather && total(b.out) >= CONFIG.outCap) {
-        job.timer = 1;
-        return;
-      }
-      const node = d.gather ? findNode(s, b, c) : findPlantSpot(s, b, c);
+      const full = d.gather && total(b.out) >= CONFIG.outCap;
+      const node = full ? -1 : d.gather ? findNode(s, b, c) : findPlantSpot(s, b, c);
       if (node < 0) {
-        job.timer = 3;
+        // Nothing to do yet: wait indoors.
+        if (job.stage === 'yard') {
+          job.stage = 'go';
+          const [, ...inside] = stepIn(nearestDoor(s, b, c));
+          setPath(c, inside, true);
+        } else job.timer = full ? 1 : 3;
         return;
       }
       job.node = node;
       job.stage = 'out';
-      setPath(c, [besideNode(s, node, b)], true);
+      const spot = besideNode(s, node, b);
+      setPath(c, [...(c.inside === b.id ? wayOut(s, b, spot) : around(s, c, spot)), spot], true);
       c.tile = -1;
       return;
     }
@@ -418,26 +465,34 @@ function updateWork(s: GameState, c: Colonist, job: Extract<Job, { kind: 'work' 
         if (next >= 0) {
           job.node = next;
           job.stage = 'out';
-          setPath(c, [besideNode(s, next, b)], true);
+          const spot = besideNode(s, next, b);
+          setPath(c, [...around(s, c, spot), spot], true);
           return;
         }
         job.planted = 0;
       }
       job.node = -1;
       job.stage = 'back';
-      setPath(c, [centre(b)], true);
+      const yard = nearestDoor(s, b).porch;
+      setPath(c, [...around(s, c, yard), yard], true);
       return;
     }
     case 'back':
       if (walk(c, dt)) {
+        // Drop the load on the pile out front and catch a breath before the next trip.
         if (c.carry) {
           add(b.out, c.carry.good, c.carry.n);
           add(s.made, c.carry.good, c.carry.n);
           c.carry = undefined;
         }
-        enter(c, b);
-        job.stage = 'inside';
+        job.stage = 'yard';
         job.timer = CONFIG.gatherRestSec;
+        // A walk from a colony saved before doors ends in the middle of the hut: count them as inside.
+        const n = d.size;
+        if (c.x > b.x && c.x < b.x + n && c.y > b.y && c.y < b.y + n) {
+          enter(c, b);
+          job.stage = 'inside';
+        }
       }
       return;
   }
@@ -454,7 +509,7 @@ export function workerInside(s: GameState, b: Building): boolean {
 
 function goHome(s: GameState, c: Colonist) {
   const store = nearestStorageFor(s, c);
-  const path = store ? routeTo(s, c, store, 'centre') : null;
+  const path = store ? routeTo(s, c, store, 'inside') : null;
   if (store && path) {
     c.job = { kind: 'home', to: store.id };
     setPath(c, path);
@@ -462,9 +517,8 @@ function goHome(s: GameState, c: Colonist) {
     // Stranded: walk cross-country to the Command Hub.
     const h = hub(s);
     c.job = { kind: 'home', to: h.id };
-    c.inside = undefined;
     c.tile = -1;
-    setPath(c, [centre(h)], true);
+    setPath(c, crossTo(s, c, h), true);
   }
 }
 
@@ -589,7 +643,7 @@ export function assignJobs(s: GameState) {
     if (!free.length || !canStaff(s.colonists.length, workers)) break;
     const d = BUILDINGS[b.type];
     if (!d.workers || b.level < 1 || b.worker != null || b.paused) continue;
-    const got = take(b, 'centre');
+    const got = take(b, 'inside');
     if (!got) continue;
     got.c.job = { kind: 'work', at: b.id, stage: got.path.length ? 'go' : 'inside', node: -1, timer: 0 };
     b.worker = got.c.id;

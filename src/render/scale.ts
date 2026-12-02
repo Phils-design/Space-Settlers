@@ -1,5 +1,8 @@
-// How big buildings and colonists are drawn. One tile is 2 world units (TILE in world.ts).
-// Kept free of Babylon imports so the HUD and tests can read it too.
+// How big buildings and colonists are drawn.
+// Kept free of Babylon imports so the sim, the HUD and tests can read it too.
+
+/** World units to a map tile. */
+export const TILE = 2;
 
 /**
  * Building models are drawn this much bigger than they're modelled: they fill more of their plot

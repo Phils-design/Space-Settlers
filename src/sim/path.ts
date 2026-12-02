@@ -1,4 +1,5 @@
 import { BUILDINGS } from './config';
+import { through, wayIn, wayOut } from './doors';
 import { byId, hub, inBounds, type Building, type Colonist, type GameState, type Point, type Waypoint } from './state';
 
 export const DIRS = [
@@ -50,8 +51,8 @@ export interface Field {
 }
 
 /**
- * Storage buildings (the Command Hub and depots) work as junctions: colonists can walk in one door
- * and out of another. Maps each of their door tiles to the buildings it opens into.
+ * Storage buildings (the Command Hub and depots) work as junctions: they have a door on every side, so
+ * colonists can walk in one and out of another. Maps each road tile beside one to the buildings it joins.
  */
 function junctions(s: GameState): Map<number, Building[]> {
   const out = new Map<number, Building[]>();
@@ -166,23 +167,29 @@ export function buildingDist(s: GameState, from: Building, to: Building): number
   return best;
 }
 
-export type Arrive = 'door' | 'centre' | 'work';
+/**
+ * Where a walk to a building ends: on the road beside it ('door'), inside through its door ('inside'),
+ * or at the edge of a construction site ('work').
+ */
+export type Arrive = 'door' | 'inside' | 'work';
 
-/** Where a builder stands while working: just inside the site, by the door they came in through. */
-export function workSpot(b: Building, door: Point): Point {
-  const c = centre(b);
-  return { x: door.x + (c.x - door.x) * 0.55, y: door.y + (c.y - door.y) * 0.55 };
+/** Where a builder stands while working: at the edge of the site, facing in from the road they came by. */
+export function workSpot(b: Building, road: Point): Point {
+  const n = BUILDINGS[b.type].size;
+  const edge = { x: Math.min(b.x + n, Math.max(b.x, road.x)), y: Math.min(b.y + n, Math.max(b.y, road.y)) };
+  return { x: edge.x + (road.x - edge.x) * 0.3, y: edge.y + (road.y - edge.y) * 0.3 };
 }
 
 /**
  * Waypoints along the roads from a colonist to a building, or null if there's no road.
- * With `then`, the walk ends at a door from which `then` can be reached.
+ * A colonist inside a building leaves by its door first. With `then`, the walk ends beside the
+ * building on a road from which `then` can be reached.
  */
 export function routeTo(s: GameState, c: Colonist, target: Building, arrive: Arrive, then?: Building): Waypoint[] | null {
   const f = field(s, target);
   let start = -1;
   if (c.inside === target.id) {
-    if (arrive === 'centre') return [];
+    if (arrive === 'inside') return [];
     // Leave by the door nearest where we're heading next.
     const onward = then ? field(s, then).dist : null;
     let best = Infinity;
@@ -205,13 +212,17 @@ export function routeTo(s: GameState, c: Colonist, target: Building, arrive: Arr
   }
   if (start < 0) return null;
   const pts: Waypoint[] = [];
+  const home = c.inside != null ? byId(s, c.inside) : undefined;
+  if (home) pts.push(...wayOut(s, home, tilePoint(s, start)));
   for (let t = start; t !== -1; t = f.next[t]) {
-    pts.push(tilePoint(s, t));
+    const here = tilePoint(s, t);
+    pts.push(here);
+    // Crossing a junction: in one door and out another, to the road on its other side.
     const j = f.via[t] ? byId(s, f.via[t]) : undefined;
-    if (j) pts.push(centre(j));
+    if (j) pts.push(...through(s, j, here, tilePoint(s, f.next[t])));
   }
   const last = pts[pts.length - 1];
-  if (arrive === 'centre') pts.push(centre(target));
+  if (arrive === 'inside') pts.push(...wayIn(s, target, last));
   else if (arrive === 'work') pts.push(workSpot(target, last));
   return pts;
 }
