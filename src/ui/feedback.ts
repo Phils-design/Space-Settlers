@@ -4,8 +4,10 @@ import {
   TEXT_MAX,
   addReport,
   changeLine,
+  checkDevKey,
   fetchStatus,
   getItem,
+  keepStorage,
   loadReports,
   mergeStatus,
   saveReports,
@@ -14,6 +16,7 @@ import {
   statusLabel,
   textProblem,
   type Diag,
+  type KeyCheck,
   type Kind,
   type SentReport,
 } from '../feedback/client';
@@ -53,6 +56,10 @@ export class FeedbackPanel {
   private reports: SentReport[] = loadReports();
   private sending = false;
   private lastCheck = 0;
+  /** What the console last said about the saved developer key, and when. */
+  private dev: KeyCheck | 'unchecked' = 'unchecked';
+  private devCheckedAt = 0;
+  private devBusy = false;
   private readonly q = <T extends HTMLElement = HTMLElement>(sel: string) => this.el.querySelector<T>(sel)!;
 
   constructor(
@@ -76,14 +83,15 @@ export class FeedbackPanel {
       <label class="field"><span class="fb-label"></span><textarea rows="5" maxlength="${TEXT_MAX}"></textarea></label>
       <label class="field"><span>Your name <small>(optional)</small></span><input class="fb-name" maxlength="16" autocomplete="nickname" /></label>
       <label class="check"><input type="checkbox" class="fb-diag" checked /><span>Include game details: version, Hub level, current goal and play time</span></label>
-      <p class="fb-dev-on" hidden>Developer key on: your reports land approved.</p>
+      <p class="fb-dev-on" hidden></p>
       <p class="fb-msg" role="status"></p>
       <div class="actions"><button class="btn fb-send" data-fb="send"></button></div>
       <div class="fb-head"><h3>Your reports</h3><button class="link" data-fb="refresh">Refresh</button></div>
       <ol class="fb-list"></ol>
       <details class="fb-dev">
-        <summary>Developer key</summary>
-        <p>For the game's developer only. With the key set, your bugs and ideas skip review and go straight to the approved list. The key stays on this device and is sent only with your reports.</p>
+        <summary>Developer key<span class="fb-dev-tag"></span></summary>
+        <p>For the game's developer only. With the admin key set, your bugs and ideas skip review and go straight to the approved list. The key is checked with the feedback console when you save it, stays on this device and is sent only with your reports.</p>
+        <p>Each browser keeps its own copy: on iPhone, Safari and the Home Screen icon don't share one, so set it in the one you play.</p>
         <div class="fb-dev-row"><input type="password" class="fb-dev-key" autocomplete="off" spellcheck="false" placeholder="Paste the admin key" />
         <button class="btn ghost" data-fb="dev-save">Save</button></div>
         <button class="link fb-dev-clear" data-fb="dev-clear">Remove the key from this device</button>
@@ -112,6 +120,7 @@ export class FeedbackPanel {
     this.el.hidden = false;
     this.renderList();
     void this.refresh(false);
+    void this.recheckDev();
   }
 
   hide() {
@@ -162,18 +171,12 @@ export class FeedbackPanel {
       case 'refresh':
         void this.refresh(true);
         break;
-      case 'dev-save': {
-        const input = this.q<HTMLInputElement>('.fb-dev-key');
-        const v = input.value.trim();
-        if (!v) return this.say('Paste the key first', true);
-        setItem(STORE.devKey, v);
-        input.value = '';
-        this.renderDev();
-        this.say('Developer key saved on this device. It is checked when you send your next report');
+      case 'dev-save':
+        void this.saveDev();
         break;
-      }
       case 'dev-clear':
         setItem(STORE.devKey, '');
+        this.dev = 'unchecked';
         this.renderDev();
         this.say('Developer key removed from this device');
         break;
@@ -203,10 +206,60 @@ export class FeedbackPanel {
     p.classList.toggle('bad', bad);
   }
 
+  /** Checks a pasted key with the console before keeping it, so a wrong key is caught now, not on the next report. */
+  private async saveDev() {
+    const input = this.q<HTMLInputElement>('.fb-dev-key');
+    const v = input.value.trim();
+    if (this.devBusy) return;
+    if (!v) return this.say('Paste the key first', true);
+    this.devBusy = true;
+    this.renderDev();
+    this.say('Checking the key with the feedback console…');
+    const r = await checkDevKey(v);
+    this.devBusy = false;
+    if (r === 'refused') {
+      this.renderDev();
+      return this.say("The console didn't accept that key, so it wasn't saved. Use the admin key you sign in to the console with, not the reader key", true);
+    }
+    setItem(STORE.devKey, v);
+    keepStorage();
+    input.value = '';
+    this.dev = r;
+    this.devCheckedAt = Date.now();
+    this.renderDev();
+    this.say(
+      r === 'ok'
+        ? 'Admin key confirmed and saved. Bugs and ideas you send from here now land approved'
+        : "Developer key saved, but the console couldn't be reached to check it. It is checked again when you send your next report",
+    );
+  }
+
+  /** Re-checks a saved key now and then, so a key that was changed on the console shows up here, not as a surprise later. */
+  private async recheckDev() {
+    const key = getItem(STORE.devKey);
+    if (!key || this.devBusy || Date.now() - this.devCheckedAt < 10 * 60_000) return;
+    this.devCheckedAt = Date.now();
+    const r = await checkDevKey(key);
+    if (r === 'unknown' || getItem(STORE.devKey) !== key) return;
+    this.dev = r;
+    this.renderDev();
+  }
+
   private renderDev() {
     const on = !!getItem(STORE.devKey);
-    this.q('.fb-dev-on').hidden = !on;
+    const bad = on && this.dev === 'refused';
+    const line = this.q('.fb-dev-on');
+    line.hidden = !on;
+    line.classList.toggle('bad', bad);
+    line.textContent = bad
+      ? 'Your saved developer key is no longer accepted, so reports wait for review. Paste the current admin key under Developer key below.'
+      : 'Developer key on: your reports land approved.';
+    this.q('.fb-dev-tag').textContent = on ? (bad ? ' · not accepted' : ' · on') : '';
+    if (bad) this.q<HTMLDetailsElement>('.fb-dev').open = true;
     this.q('.fb-dev-clear').hidden = !on;
+    const save = this.q<HTMLButtonElement>('[data-fb="dev-save"]');
+    save.disabled = this.devBusy;
+    save.textContent = this.devBusy ? 'Checking…' : 'Save';
     this.q<HTMLInputElement>('.fb-dev-key').placeholder = on ? 'A key is saved. Paste a new one to replace it' : 'Paste the admin key';
   }
 
@@ -227,6 +280,11 @@ export class FeedbackPanel {
     });
     this.sending = false;
     if (r.ok) {
+      if (r.report.dev || r.devRejected) {
+        this.dev = r.report.dev ? 'ok' : 'refused';
+        this.devCheckedAt = Date.now();
+        this.renderDev();
+      }
       ta.value = '';
       this.reports = addReport(this.reports, r.report);
       saveReports(this.reports);

@@ -5,6 +5,7 @@ import {
   STORE,
   addReport,
   changeLine,
+  checkDevKey,
   cleanName,
   fetchStatus,
   loadReports,
@@ -71,6 +72,21 @@ describe('feedback client', () => {
     expect(ok.ok && ok.report.dev && ok.report.st).toBe('ok');
     const refused = await sendReport('bug', 'Crash on load', { devKey: 'wrong', fetchFn: fakeFetch(200, { ok: true, key: KEY }) });
     expect(refused.ok && refused.devRejected).toBe(true);
+  });
+
+  it('checks a developer key with the console before keeping it, with the key in a header only', async () => {
+    const seen: { url?: string; init?: RequestInit } = {};
+    expect(await checkDevKey('  admin-key  ', fakeFetch(200, { ok: true, publicKey: 'x', subscribed: 1 }, seen))).toBe('ok');
+    expect(seen.url).toBe('https://feedbackprocess.netlify.app/api/push');
+    expect(seen.url).not.toContain('admin-key');
+    expect((seen.init!.headers as Record<string, string>)['X-Admin-Key']).toBe('admin-key');
+    expect(seen.init!.method ?? 'GET').toBe('GET');
+    // the reader key and wrong keys are refused the same way
+    expect(await checkDevKey('reader-key', fakeFetch(403, { ok: false, err: 'admin only' }))).toBe('refused');
+    expect(await checkDevKey('   ', fakeFetch(200, { ok: true }))).toBe('refused');
+    // no clear answer: offline, or the console having trouble
+    expect(await checkDevKey('k', (async () => Promise.reject(new Error('offline'))) as unknown as typeof fetch)).toBe('unknown');
+    expect(await checkDevKey('k', fakeFetch(500, { ok: false, err: 'push store unavailable' }))).toBe('unknown');
   });
 
   it('explains failures in plain words', async () => {

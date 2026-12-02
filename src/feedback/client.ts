@@ -149,6 +149,40 @@ export async function sendReport(
   };
 }
 
+/** What the console said about a developer key: the admin key, not it, or no clear answer (offline, console trouble). */
+export type KeyCheck = 'ok' | 'refused' | 'unknown';
+
+/**
+ * Asks the console whether `key` is the admin key, without sending a report. It uses
+ * GET /api/push, the console's one read-only call that only the admin key may make: the
+ * reader key and every other key get 403. The key goes in the X-Admin-Key header (the
+ * console allows it from other sites), never in the URL, so it stays out of logs.
+ */
+export async function checkDevKey(key: string, fetchFn: typeof fetch = fetch): Promise<KeyCheck> {
+  const k = key.trim();
+  if (!k) return 'refused';
+  try {
+    const res = await fetchFn(`${FEEDBACK_BASE}/api/push`, { headers: { 'X-Admin-Key': k }, cache: 'no-store' });
+    if (res.status === 403) return 'refused';
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean };
+    return res.ok && data.ok ? 'ok' : 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
+/**
+ * Asks the browser not to clear this site's storage on its own (Safari can, after a week
+ * without a visit), so a saved developer key stays put. Harmless where it isn't supported.
+ */
+export function keepStorage() {
+  try {
+    void globalThis.navigator?.storage?.persist?.().catch(() => false);
+  } catch {
+    /* not supported */
+  }
+}
+
 /** Asks the console how this device's reports fared. Null when it couldn't be reached. */
 export async function fetchStatus(keys: string[], fetchFn: typeof fetch = fetch): Promise<StatusItem[] | null> {
   const valid = keys.filter((k) => KEY_RE.test(k)).slice(0, KEEP);
