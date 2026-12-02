@@ -9,7 +9,7 @@ This branch holds **phase 0**: a single-player prototype that runs in the browse
 - Free-orbit 3D camera over a 96 x 96 tile world with forests, rock outcrops and ice, ferrite and lumenite deposits (drag to rotate, pinch or scroll to zoom, two fingers to pan).
 - Territory: you can only build on your own land. It grows with each Command Hub level, and Survey Beacons claim extra patches.
 - A Settlers-style economy with 9 goods: timber, planks, stone, water, food, ferrite ore, steel, lumenite and circuits.
-  - Woodcutters and quarry workers walk out to trees and rocks; a Grove Keeper replants the forest.
+  - Woodcutters and quarry workers walk out to trees and rocks; a Grove Keeper replants the forest. Each rock holds 12 to 24 stone and never grows back.
   - Production chains: timber to planks, ice to water to food, food feeds the miners, ore to steel, steel and lumenite to circuits.
 - Colonists do all the work:
   - New buildings start as construction sites. Carriers bring the materials, then a builder puts it up. Nothing is spent until it arrives.
@@ -20,7 +20,9 @@ This branch holds **phase 0**: a single-player prototype that runs in the browse
 - 15 buildings with three levels each, unlocked across Command Hub levels 1 to 3, with more of each allowed as the Hub grows.
 - Roads that matter: free to lay, auto-routed around obstacles, and colonists walk faster on them. A building only works once a road links it to the Command Hub.
 - Power and housing limits, per-good storage, and a crystal speed-up that finishes a build once its materials are in storage.
-- A goals checklist that walks a new player from the first Lumber Camp to the first circuit.
+- A goals checklist that walks a new player from the first Lumber Camp to Command Hub level 3, then steps aside.
+- Goods in storage fold away under the storage chip at the top; tap it to see what's in stock.
+- Warning labels over buildings (no worker, needs carriers, needs food...) only pop up once a building has been waiting 20 seconds, and never while a carrier is already on the way.
 - Saves to the browser on this device.
 
 ## Bugs and ideas
@@ -56,6 +58,6 @@ The game is hosted on Netlify (`netlify.toml`): build `npm run build`, publish `
   - `jobs.ts` colonist jobs: building, hauling, working.
   - `path.ts` walking routes. `roads.ts` road planning.
   - `rules.ts` placement and stats. `game.ts` player actions and the simulation step.
-- `src/render/` Babylon.js scene, stand-in models made from primitives (to be replaced by Blender `.glb` models), colonists carrying crates.
+- `src/render/` Babylon.js scene, stand-in models made from primitives (to be replaced by Blender `.glb` models), colonists carrying crates. Each building turns its door towards its road, and `scale.ts` sets how big buildings and colonists are drawn, so colonists fit through the doors.
 - `src/ui/` the touch HUD: goods, goals, build menu, road tool, building and site panels.
 - `tests/` Vitest tests for the rules, and `playthrough.test.ts`, a scripted player that plays the goals on real maps and logs how long each step takes.

@@ -1,0 +1,74 @@
+import { entries, get, total } from './bag';
+import { BUILDINGS, CONFIG } from './config';
+import { goodName, siteState, storageFullOf } from './game';
+import { connected } from './path';
+import type { Building, GameState } from './state';
+
+// The short labels that pop up over buildings when something holds them up.
+
+export interface Issue {
+  /** A couple of words for the label, e.g. "Needs food". */
+  text: string;
+  /**
+   * The building is waiting on the colony: a colonist, a carrier or goods. These often sort themselves
+   * out, so their label only shows once the wait has gone on for CONFIG.alertDelaySec.
+   * Anything else (no road, paused) is the player's to fix and shows straight away.
+   */
+  wait: boolean;
+}
+
+/**
+ * What's holding a building up right now, or null if nothing is. A hold-up that a colonist is already
+ * on the way to sort out doesn't count: a carrier walking over to collect, or goods being brought in.
+ * The Command Hub's power warning is handled by the HUD.
+ */
+export function buildingIssue(s: GameState, b: Building): Issue | null {
+  const d = BUILDINGS[b.type];
+  if (b.site) {
+    const st = siteState(s, b);
+    if (st === 'needs-road') return { text: 'Needs road', wait: false };
+    if (st === 'materials') return { text: 'No materials', wait: true };
+    return null;
+  }
+  if (b.type === 'hub') return null;
+  if (!connected(s, b)) return { text: 'Needs road', wait: false };
+  if (!d.workers) return null;
+  if (b.paused) return { text: 'Paused', wait: false };
+  if (b.worker == null) return { text: 'No worker', wait: true };
+  if (total(b.out) >= CONFIG.outCap) {
+    if (storageFullOf(s, b).length) return { text: 'Storage full', wait: true };
+    return total(b.outReserved) > 0 ? null : { text: 'Needs carriers', wait: true };
+  }
+  if (d.recipe && b.progress <= 0) {
+    const short = entries(d.recipe.in).find(([g, n]) => get(b.inv, g) + get(b.incoming, g) < n);
+    if (short) return { text: `Needs ${goodName(short[0])}`, wait: true };
+  }
+  return null;
+}
+
+/**
+ * Remembers how long each building has had its current issue, so a label only pops up once the
+ * building has really been stuck for a while. An issue that clears or changes starts the wait again.
+ */
+export class IssueWatch {
+  private readonly since = new Map<number, { text: string; at: number }>();
+
+  /** The issue to show over each building now. `now` is the game clock in ms (GameState.time). */
+  update(s: GameState, now: number): Map<number, Issue> {
+    const shown = new Map<number, Issue>();
+    const seen = new Set<number>();
+    for (const b of s.buildings) {
+      const issue = buildingIssue(s, b);
+      if (!issue) continue;
+      seen.add(b.id);
+      let w = this.since.get(b.id);
+      if (!w || w.text !== issue.text) {
+        w = { text: issue.text, at: now };
+        this.since.set(b.id, w);
+      }
+      if (!issue.wait || now - w.at >= CONFIG.alertDelaySec * 1000) shown.set(b.id, issue);
+    }
+    for (const id of this.since.keys()) if (!seen.has(id)) this.since.delete(id);
+    return shown;
+  }
+}

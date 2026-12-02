@@ -1,5 +1,5 @@
 import './style.css';
-import { World } from './render/world';
+import { World, facing } from './render/world';
 import { BUILDINGS, type BuildingType } from './sim/config';
 import { advance, bestSpot, canPlace, cancelSite, demolish, hubLevel, placeBuilding, speedUp, startUpgrade, togglePause } from './sim/game';
 import { connected } from './sim/path';
@@ -13,6 +13,8 @@ import { Hud, goalStage, type UiState } from './ui/hud';
 /** The very first colony on a device always gets the same, tested map. New colonies get a fresh one. */
 const FIRST_SEED = 1;
 const SEED_KEY = 'terraform-wars.next-seed';
+/** Whether the goods list was left open, remembered on this device. */
+const GOODS_OPEN_KEY = 'terraform-wars.ui.goods-open';
 
 /** Set while a new colony is starting, so the old colony isn't saved back on the way out. */
 let resetting = false;
@@ -60,7 +62,15 @@ let state = load();
 let playtime = loadPlaytime(state.seed);
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const world = new World(canvas, state);
-const ui: UiState = { mode: { kind: 'view' }, selected: null, goalsMin: window.innerWidth < 700, settings: false, confirmReset: false, confirmDemolish: false };
+const ui: UiState = {
+  mode: { kind: 'view' },
+  selected: null,
+  goalsMin: window.innerWidth < 700,
+  goodsOpen: getItem(GOODS_OPEN_KEY) === '1',
+  settings: false,
+  confirmReset: false,
+  confirmDemolish: false,
+};
 const hudRoot = document.getElementById('hud')!;
 const hud = new Hud(hudRoot, act);
 const feedback = new FeedbackPanel({
@@ -177,6 +187,10 @@ function act(action: string, arg?: string) {
       break;
     case 'goals':
       ui.goalsMin = !ui.goalsMin;
+      break;
+    case 'goods':
+      ui.goodsOpen = !ui.goodsOpen;
+      setItem(GOODS_OPEN_KEY, ui.goodsOpen ? '1' : '');
       break;
     case 'settings':
       ui.settings = !ui.settings;
@@ -328,7 +342,7 @@ world.engine.runRenderLoop(() => {
   const selected = m.kind === 'view' && ui.selected != null ? byId(state, ui.selected) ?? null : null;
   if (ui.selected != null && !byId(state, ui.selected)) select(null);
   if (m.kind === 'place') {
-    world.setGhost(m.type, m.x, m.y, canPlace(state, m.type, m.x, m.y).ok);
+    world.setGhost(m.type, m.x, m.y, canPlace(state, m.type, m.x, m.y).ok, facing(state, m.x, m.y, BUILDINGS[m.type].size));
     world.setRadius(m.type, m.x, m.y, 1);
   } else {
     world.setGhost(null);

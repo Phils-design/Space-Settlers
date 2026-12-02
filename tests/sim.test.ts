@@ -11,13 +11,14 @@ import {
   speedUpBlocker,
   startUpgrade,
   stats,
+  storageFullOf,
   togglePause,
 } from '../src/sim/game';
 import { assignJobs } from '../src/sim/jobs';
 import { connected } from '../src/sim/path';
 import { buildRoad, connectRoad, planRoad, removeRoad } from '../src/sim/roads';
 import { deserialize, serialize } from '../src/sim/save';
-import { createGame, hub, idx, type Building, type GameState } from '../src/sim/state';
+import { createGame, hub, idx, SAVE_PATCH, type Building, type GameState } from '../src/sim/state';
 import { territory } from '../src/sim/territory';
 
 const T0 = 1_000_000;
@@ -82,6 +83,16 @@ describe('map', () => {
       expect(near((i) => s.rocks[i] > 0, 13)).toBeGreaterThan(8);
       for (const t of [ICE, LUMENITE, FERRITE]) expect(near((i) => s.terrain[i] === t, 18)).toBeGreaterThan(5);
     }
+  });
+
+  it('gives each rock 12 to 24 stone, twice what it used to', () => {
+    const s = createGame(1, T0);
+    const rocks = s.rocks.filter((n) => n > 0);
+    expect(Math.min(...rocks)).toBeGreaterThanOrEqual(CONFIG.rockStone.min);
+    expect(Math.max(...rocks)).toBeLessThanOrEqual(CONFIG.rockStone.max);
+    const mean = rocks.reduce((a, b) => a + b, 0) / rocks.length;
+    expect(mean).toBeGreaterThan(16);
+    expect(mean).toBeLessThan(20);
   });
 });
 
@@ -365,6 +376,24 @@ describe('carriers', () => {
     expect(pickups()).toHaveLength(1);
     expect(pickups()[0].job).toMatchObject({ good: 'planks', n: 2 });
   });
+
+  it("aren't blamed when a workplace is stuck because storage is full", () => {
+    const s = blank();
+    noSpawning(s);
+    mainRoad(s);
+    const mill = built(s, 'sawmill', 56, 51);
+    s.stock = { timber: 20 };
+    simulate(s, 20);
+    mill.out = { planks: CONFIG.outCap };
+    expect(storageFullOf(s, mill)).toEqual([]);
+    expect(buildingStatus(s, mill).join()).toContain('waiting for carriers');
+    s.stock.planks = stats(s).storageCap;
+    expect(storageFullOf(s, mill)).toEqual(['planks']);
+    expect(buildingStatus(s, mill).join()).toContain('Storage is full of planks');
+    // And carriers really have nowhere to take them.
+    simulate(s, 20);
+    expect(mill.out.planks).toBeGreaterThanOrEqual(CONFIG.outCap);
+  });
 });
 
 describe('speed-ups and upgrades', () => {
@@ -521,5 +550,20 @@ describe('save', () => {
     expect(back.trees.length).toBe(s.size * s.size);
     expect(deserialize('nope')).toBeNull();
     expect(deserialize(JSON.stringify({ ...back, version: 1 }))).toBeNull();
+  });
+
+  it('doubles the stone left in rocks of a colony saved before rocks held more, once', () => {
+    const s = createGame(3, T0);
+    const before = s.rocks.reduce((a, b) => a + b, 0);
+    const old = JSON.parse(serialize(s));
+    delete old.patch;
+    old.rocks = s.rocks.map((n) => Math.floor(n / 2));
+    const half = old.rocks.reduce((a: number, b: number) => a + b, 0);
+    const back = deserialize(JSON.stringify(old))!;
+    expect(back.rocks.reduce((a, b) => a + b, 0)).toBe(half * 2);
+    expect(back.patch).toBe(SAVE_PATCH);
+    // Loading it again doesn't double it again, and a new colony's rocks are left alone.
+    expect(deserialize(serialize(back))!.rocks.reduce((a, b) => a + b, 0)).toBe(half * 2);
+    expect(deserialize(serialize(s))!.rocks.reduce((a, b) => a + b, 0)).toBe(before);
   });
 });
