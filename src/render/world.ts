@@ -24,15 +24,14 @@ import { entries } from '../sim/bag';
 import { BUILDINGS, CONFIG, FERRITE, GOOD_INFO, GOODS, ICE, LUMENITE, type BuildingType, type Good } from '../sim/config';
 import { rng } from '../sim/map';
 import { lv, occupancy } from '../sim/rules';
+import { facing } from '../sim/doors';
 import { byId, type Building, type GameState } from '../sim/state';
 import { territory } from '../sim/territory';
 import { CameraControls } from './controls';
 import { makeMaterials, type Materials } from './materials';
 import { MODELS, colonistLook, colonistModel, colonistParts, toolModel, TOOL_GRIP, type ColonistParts, type ColonistRig, type ToolKind } from './models';
-import { BUILDING_SCALE, COLONIST_SCALE } from './scale';
+import { BUILDING_SCALE, COLONIST_SCALE, TILE } from './scale';
 
-/** World units per tile. */
-export const TILE = 2;
 /** Ground texture pixels per tile. */
 const PX = 12;
 
@@ -66,38 +65,6 @@ type PropKind = 'trunk' | 'canopyA' | 'canopyB' | 'rock' | 'lumenite' | 'ferrite
 const ROCK_FULL = (CONFIG.rockStone.min + CONFIG.rockStone.max) / 2 + 2;
 /** A stable pseudo-random number in 0..1 for a tile, so props don't jump around between redraws. */
 const hash = (i: number, salt = 0) => (((i * 2654435761 + salt * 40503) >>> 0) % 100000) / 100000;
-
-/**
- * Which way a building's front (where its door is) should face: the side with the most road beside it,
- * since that's where colonists come and go. Without a road it faces the Command Hub.
- * Returned as a turn about the vertical axis; models are built facing +z (south on the map).
- */
-export function facing(s: GameState, x: number, y: number, n: number): number {
-  const road = (tx: number, ty: number) => (tx >= 0 && ty >= 0 && tx < s.size && ty < s.size && s.roads[ty * s.size + tx] ? 1 : 0);
-  // North first: on ties, the front faces the default camera.
-  const sides = [
-    { turn: Math.PI, dx: 0, dy: -1, roads: 0 },
-    { turn: Math.PI / 2, dx: 1, dy: 0, roads: 0 },
-    { turn: -Math.PI / 2, dx: -1, dy: 0, roads: 0 },
-    { turn: 0, dx: 0, dy: 1, roads: 0 },
-  ];
-  for (let i = 0; i < n; i++) {
-    sides[0].roads += road(x + i, y - 1);
-    sides[1].roads += road(x + n, y + i);
-    sides[2].roads += road(x - 1, y + i);
-    sides[3].roads += road(x + i, y + n);
-  }
-  let best = sides[0];
-  for (const side of sides) if (side.roads > best.roads) best = side;
-  if (best.roads > 0) return best.turn;
-  const h = s.buildings.find((b) => b.type === 'hub');
-  if (!h) return Math.PI;
-  const hx = h.x + 1.5 - (x + n / 2);
-  const hy = h.y + 1.5 - (y + n / 2);
-  if (Math.abs(hx) < 0.01 && Math.abs(hy) < 0.01) return Math.PI;
-  if (Math.abs(hx) > Math.abs(hy)) return hx > 0 ? Math.PI / 2 : -Math.PI / 2;
-  return hy > 0 ? 0 : Math.PI;
-}
 
 /** Draws a building model at BUILDING_SCALE, turned to face `turn`. */
 function placeModel(model: TransformNode, parent: TransformNode, turn: number) {
@@ -646,8 +613,10 @@ export class World {
         v = { ...rig, lx: c.x, ly: c.y, phase: (c.id * 1.7) % 6 };
         this.colonists.set(c.id, v);
       }
-      v.root.setEnabled(c.inside == null);
-      if (c.inside != null) {
+      // Hidden inside a building, or crossing one between two of its doors.
+      const hidden = c.inside != null || !!c.path[0]?.indoors;
+      v.root.setEnabled(!hidden);
+      if (hidden) {
         v.lx = c.x;
         v.ly = c.y;
         continue;

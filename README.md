@@ -9,12 +9,13 @@ This branch holds **phase 0**: a single-player prototype that runs in the browse
 - Free-orbit 3D camera over a 96 x 96 tile world with forests, rock outcrops and ice, ferrite and lumenite deposits (drag to rotate, pinch or scroll to zoom, two fingers to pan).
 - Territory: you can only build on your own land. It grows with each Command Hub level, and Survey Beacons claim extra patches.
 - A Settlers-style economy with 9 goods: timber, planks, stone, water, food, ferrite ore, steel, lumenite and circuits.
-  - Woodcutters and quarry workers walk out to trees and rocks; a Grove Keeper replants the forest. Each rock holds 12 to 24 stone and never grows back.
+  - Woodcutters and quarry workers walk out to trees and rocks, drop what they bring in front of their door, and head out again; a Grove Keeper replants the forest. Each rock holds 12 to 24 stone and never grows back.
   - Production chains: timber to planks, ice to water to food, food feeds the miners, ore to steel, steel and lumenite to circuits.
 - Colonists do all the work:
   - New buildings start as construction sites. Carriers bring the materials, then a builder puts it up. Nothing is spent until it arrives.
   - Building comes first, then deliveries to sites, then staffing workplaces, then everyday hauling.
   - Every workplace needs a colonist assigned to it, who walks there and works inside. If nobody is free, it waits.
+  - Colonists go in and out through the doors and walk round buildings, never through them. The Command Hub and depots have a door on every side, so colonists cut through them between roads.
   - The colony keeps some colonists back as carriers, so goods keep moving.
   - Carriers move goods in full loads: workplaces are topped up three at a time, and finished goods are collected once there's a full load, unless the workplace has stopped making more.
 - 15 buildings with three levels each, unlocked across Command Hub levels 1 to 3, with more of each allowed as the Hub grows.
@@ -56,7 +57,7 @@ The game is hosted on Netlify (`netlify.toml`): build `npm run build`, publish `
   - `config.ts` buildings, goods and balance numbers.
   - `map.ts` world generation. `territory.ts` land claims.
   - `jobs.ts` colonist jobs: building, hauling, working.
-  - `path.ts` walking routes. `roads.ts` road planning.
+  - `path.ts` walking routes. `doors.ts` where each building's doors are, and walks that go round buildings. `roads.ts` road planning.
   - `rules.ts` placement and stats. `game.ts` player actions and the simulation step.
 - `src/render/` Babylon.js scene, stand-in models made from primitives (to be replaced by Blender `.glb` models), colonists carrying crates. Each building turns its door towards its road, and `scale.ts` sets how big buildings and colonists are drawn, so colonists fit through the doors.
 - `src/ui/` the touch HUD: goods, goals, build menu, road tool, building and site panels.

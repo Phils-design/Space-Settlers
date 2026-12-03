@@ -1,7 +1,8 @@
 import './style.css';
-import { World, facing } from './render/world';
+import { World } from './render/world';
 import { BUILDINGS, type BuildingType } from './sim/config';
 import { advance, bestSpot, canPlace, cancelSite, demolish, hubLevel, placeBuilding, speedUp, startUpgrade, togglePause } from './sim/game';
+import { facing } from './sim/doors';
 import { connected } from './sim/path';
 import { buildRoad, connectRoad, removeRoad, snapRoadTile } from './sim/roads';
 import { OLD_SAVE_KEYS, SAVE_KEY, deserialize, serialize } from './sim/save';

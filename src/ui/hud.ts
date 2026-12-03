@@ -346,6 +346,8 @@ export class Hud {
         return d.plant ? 'Planting a sapling' : tree ? 'Felling a tree' : 'Cutting stone';
       case 'back':
         return c?.carry ? `Carrying ${goodName(c.carry.good)} back` : 'Walking back';
+      case 'yard':
+        return 'Worker resting at the door';
     }
   }
 

@@ -16,6 +16,8 @@ export interface Point {
 /** A point on a walk. Road tiles carry their index so we know where the colonist is on the network. */
 export interface Waypoint extends Point {
   tile?: number;
+  /** The walk to this point is indoors (across a building, between two of its doors), so it isn't seen. */
+  indoors?: boolean;
 }
 
 /** A building, or a building level, under construction. */
@@ -72,7 +74,11 @@ export type Job =
       /** For site deliveries: the level being built, so a finished site can't be filled twice. */
       siteLevel: number;
     }
-  | { kind: 'work'; at: number; stage: 'go' | 'inside' | 'out' | 'harvest' | 'back'; node: number; timer: number; planted?: number }
+  /**
+   * A workplace job. Gatherers and grove keepers loop out → harvest → back → yard: they drop what they
+   * bring on the pile in front of the door and set off again from there, going inside only to wait.
+   */
+  | { kind: 'work'; at: number; stage: 'go' | 'inside' | 'out' | 'harvest' | 'back' | 'yard'; node: number; timer: number; planted?: number }
   | { kind: 'home'; to: number };
 
 export interface Colonist {
