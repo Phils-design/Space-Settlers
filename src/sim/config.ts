@@ -153,7 +153,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   lumber: {
     type: 'lumber',
     name: 'Lumber Camp',
-    blurb: 'A woodcutter walks out to the glowing trees, fells them and brings back timber.',
+    blurb: 'A woodcutter walks out to the trees, fells them and brings back timber.',
     kind: 'gatherer',
     size: 2,
     unlock: 1,

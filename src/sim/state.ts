@@ -1,4 +1,5 @@
 import { BUILDINGS, CONFIG, type Bag, type BuildingType, type Good, type Terrain } from './config';
+import { BIOMES, DEFAULT_BIOME, type BiomeId } from './biomes';
 import { generateMap } from './map';
 import type { ResearchState } from './research';
 
@@ -104,6 +105,8 @@ export interface GameState {
   /** Which of the SAVE_PATCH changes this colony has had. Missing in saves from before patches. */
   patch?: number;
   seed: number;
+  /** The planet's biome: how the land looks and is laid out. Missing in colonies from before biomes (see biomeOf). */
+  biome?: BiomeId;
   size: number;
   /** Epoch ms of the last simulated moment. */
   time: number;
@@ -135,15 +138,16 @@ export interface GameState {
   research?: ResearchState;
 }
 
-export function createGame(seed: number, now: number): GameState {
+export function createGame(seed: number, now: number, biome: BiomeId = DEFAULT_BIOME): GameState {
   const size = CONFIG.mapSize;
   const hx = Math.floor(size / 2) - 1;
   const hy = Math.floor(size / 2) - 1;
-  const map = generateMap(seed, size, { x: hx, y: hy, size: BUILDINGS.hub.size });
+  const map = generateMap(seed, size, { x: hx, y: hy, size: BUILDINGS.hub.size }, BIOMES[biome].layout);
   const s: GameState = {
     version: SAVE_VERSION,
     patch: SAVE_PATCH,
     seed,
+    biome,
     size,
     time: now,
     stock: { ...CONFIG.startStock },

@@ -196,6 +196,18 @@ button:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
 .menu h2 { margin: 0; font-family: var(--f-display); font-size: 15px; }
 .menu p { margin: 0; color: var(--muted); }
 .menu .version { font-family: var(--f-mono); font-size: 11px; opacity: 0.8; }
+.menu { max-height: calc(100dvh - var(--safe-t) - var(--safe-b) - 150px); overflow: auto; overscroll-behavior: contain; }
+.menu .here { display: flex; align-items: center; gap: 8px; color: var(--ink); }
+.menu .here .sw { width: 22px; height: 22px; border-radius: 6px; }
+.planets { display: grid; gap: 6px; }
+.planet { display: flex; gap: 10px; align-items: center; text-align: left; background: #ffffff0d; border: 1px solid #ffffff22; border-radius: 10px; padding: 8px; color: var(--ink); font: inherit; cursor: pointer; }
+.planet:active { background: #ffffff1f; }
+.planet span { display: grid; gap: 1px; min-width: 0; }
+.planet b { font-family: var(--f-display); font-size: 13.5px; font-weight: 600; }
+.planet em { font-style: normal; font-family: var(--f-body); font-weight: 500; font-size: 11px; color: var(--muted); }
+.planet small { color: var(--muted); font-size: 12px; line-height: 1.3; }
+.sw { flex: 0 0 auto; width: 40px; height: 40px; border-radius: 9px; box-shadow: inset 0 0 0 1px #ffffff26; }
+.sw.any { display: grid; place-items: center; font-style: normal; font-family: var(--f-display); font-weight: 700; font-size: 18px; color: var(--ink); background: conic-gradient(#3fe6cf, #f2b23a, #7fe0ff, #ff6e52, #b66cff, #3fe6cf); }
 @media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
 
 /* Bugs and ideas */

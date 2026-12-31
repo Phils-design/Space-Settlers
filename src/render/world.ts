@@ -22,15 +22,18 @@ import {
 } from '@babylonjs/core';
 import { entries } from '../sim/bag';
 import { BUILDINGS, CONFIG, FERRITE, GOOD_INFO, GOODS, ICE, LUMENITE, type BuildingType, type Good } from '../sim/config';
+import { biomeOf } from '../sim/biomes';
 import { rng } from '../sim/map';
 import { lv, occupancy } from '../sim/rules';
 import { facing } from '../sim/doors';
 import { byId, type Building, type GameState } from '../sim/state';
 import { territory } from '../sim/territory';
 import { CameraControls } from './controls';
+import { lookOf, type BiomeLook } from './biomes';
 import { makeMaterials, type Materials } from './materials';
 import { MODELS, colonistLook, colonistModel, colonistParts, toolModel, TOOL_GRIP, type ColonistParts, type ColonistRig, type ToolKind } from './models';
 import { BUILDING_SCALE, COLONIST_SCALE, TILE } from './scale';
+import { clutterShape, peakShape, pushMatrix, skyDome, treeShapes } from './scenery';
 
 /** Ground texture pixels per tile. */
 const PX = 12;
@@ -59,12 +62,36 @@ export interface PickResult {
   buildingId?: number;
 }
 
-type PropKind = 'trunk' | 'canopyA' | 'canopyB' | 'rock' | 'lumenite' | 'ferrite' | 'ice';
+type PropKind = 'trunk' | 'canopyA' | 'canopyB' | 'rock' | 'lumenite' | 'ferrite' | 'ice' | 'plantA' | 'plantB';
+const PROP_KINDS: PropKind[] = ['trunk', 'canopyA', 'canopyB', 'rock', 'lumenite', 'ferrite', 'ice', 'plantA', 'plantB'];
 
 /** Stone in a rock that's drawn at full size. */
 const ROCK_FULL = (CONFIG.rockStone.min + CONFIG.rockStone.max) / 2 + 2;
 /** A stable pseudo-random number in 0..1 for a tile, so props don't jump around between redraws. */
 const hash = (i: number, salt = 0) => (((i * 2654435761 + salt * 40503) >>> 0) % 100000) / 100000;
+/** Like hash, but well mixed, so different salts for the same tile don't follow each other. */
+function mix(i: number, salt: number) {
+  let h = Math.imul(i ^ Math.imul(salt + 1, 0x9e3779b9), 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+const smooth = (a: number, b: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+/** Smooth value noise in 0..1, for soft patches on the ground. */
+function noise(x: number, y: number, seed: number) {
+  const corner = (cx: number, cy: number) => mix((cx & 1023) * 1031 + (cy & 1023), seed);
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const fx = smooth(0, 1, x - x0);
+  const fy = smooth(0, 1, y - y0);
+  const top = corner(x0, y0) * (1 - fx) + corner(x0 + 1, y0) * fx;
+  const bottom = corner(x0, y0 + 1) * (1 - fx) + corner(x0 + 1, y0 + 1) * fx;
+  return top * (1 - fy) + bottom * fy;
+}
 
 /** Draws a building model at BUILDING_SCALE, turned to face `turn`. */
 function placeModel(model: TransformNode, parent: TransformNode, turn: number) {
@@ -89,8 +116,11 @@ export class World {
   private readonly shadows: ShadowGenerator;
   private readonly size: number;
   private readonly reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  private readonly look: BiomeLook;
   private readonly ground: Mesh;
   private readonly groundTex: DynamicTexture;
+  /** The ground's paint before territory is drawn over it. Terrain never changes, so it's painted once. */
+  private groundBase?: HTMLCanvasElement;
   private readonly parts: ColonistParts;
   private readonly crates = new Map<Good, Mesh>();
   private readonly buildings = new Map<number, BuildingView>();
@@ -105,14 +135,25 @@ export class World {
 
   constructor(private readonly canvas: HTMLCanvasElement, state: GameState) {
     this.size = state.size;
+    const look = (this.look = lookOf(biomeOf(state).id));
     this.engine = new Engine(canvas, true, { stencil: true, preserveDrawingBuffer: true }, false);
     this.engine.setHardwareScalingLevel(1 / Math.min(window.devicePixelRatio || 1, 2));
     const scene = (this.scene = new Scene(this.engine));
-    scene.clearColor = new Color4(0.04, 0.03, 0.1, 1);
+    const top = Color3.FromHexString(look.sky.top);
+    scene.clearColor = new Color4(top.r, top.g, top.b, 1);
     scene.fogMode = Scene.FOGMODE_EXP2;
-    scene.fogDensity = 0.0032;
-    scene.fogColor = Color3.FromHexString('#2a1d4a');
+    scene.fogDensity = look.fog.density;
+    scene.fogColor = Color3.FromHexString(look.fog.color);
     this.m = makeMaterials(scene);
+    // Trees on this planet, and the forester's sprouts, take its colours.
+    const tint = (mat: StandardMaterial, col: string, glow: string) => {
+      mat.diffuseColor = Color3.FromHexString(col);
+      mat.emissiveColor = Color3.FromHexString(glow);
+    };
+    tint(this.m.canopyA, look.tree.a, look.tree.aGlow);
+    tint(this.m.canopyB, look.tree.b, look.tree.bGlow);
+    this.m.stem.diffuseColor = Color3.FromHexString(look.tree.trunk);
+    this.m.rock.diffuseColor = Color3.FromHexString(look.peaks.color);
 
     const cam = (this.camera = new ArcRotateCamera('cam', -Math.PI / 2.6, 0.92, 64, Vector3.Zero(), scene));
     // Close enough to see the crew at work.
@@ -126,19 +167,19 @@ export class World {
     new CameraControls(scene, cam, canvas, this.reduceMotion);
 
     const hemi = new HemisphericLight('hemi', new Vector3(0, 1, 0), scene);
-    hemi.intensity = 0.62;
-    hemi.diffuse = Color3.FromHexString('#b9a8ff');
-    hemi.groundColor = Color3.FromHexString('#1f6f6a');
+    hemi.intensity = look.light.hemi;
+    hemi.diffuse = Color3.FromHexString(look.light.sky);
+    hemi.groundColor = Color3.FromHexString(look.light.ground);
     const sun = new DirectionalLight('sun', new Vector3(-0.6, -1, 0.4), scene);
     sun.position = new Vector3(120, 160, -80);
-    sun.intensity = 1.2;
-    sun.diffuse = Color3.FromHexString('#ffd9b0');
+    sun.intensity = look.light.sunPower;
+    sun.diffuse = Color3.FromHexString(look.light.sun);
     this.shadows = new ShadowGenerator(2048, sun);
     this.shadows.useBlurExponentialShadowMap = true;
     this.shadows.blurKernel = 12;
-    this.shadows.darkness = 0.35;
+    this.shadows.darkness = look.light.shadow;
     const glow = new GlowLayer('glow', scene, { mainTextureRatio: 0.5 });
-    glow.intensity = 0.6;
+    glow.intensity = look.glow;
 
     this.buildBackdrop(glow);
     const g = this.buildGround();
@@ -235,29 +276,34 @@ export class World {
   private buildBackdrop(glow: GlowLayer) {
     const scene = this.scene;
     const m = this.m;
-    const sky = MeshBuilder.CreateSphere('sky', { diameter: 1600, segments: 16, sideOrientation: Mesh.BACKSIDE }, scene);
-    sky.material = m.sky;
-    sky.infiniteDistance = true;
-    sky.isPickable = false;
-    glow.addExcludedMesh(sky);
+    const look = this.look;
+    glow.addExcludedMesh(skyDome(scene, look));
 
-    const moon = MeshBuilder.CreateSphere('moon', { diameter: 70 }, scene);
-    moon.position = new Vector3(-300, 220, 360);
-    moon.material = m.moon;
-    const ring = MeshBuilder.CreateTorus('moonRing', { diameter: 124, thickness: 2.4, tessellation: 64 }, scene);
-    ring.position = moon.position.clone();
-    ring.rotation.x = 1.2;
-    ring.rotation.z = 0.3;
-    ring.material = m.moon;
-    const moon2 = MeshBuilder.CreateSphere('moon2', { diameter: 24 }, scene);
-    moon2.position = new Vector3(340, 160, 240);
-    moon2.material = m.moon2;
-    for (const mesh of [moon, ring, moon2]) mesh.isPickable = false;
+    for (const [i, mo] of look.moons.entries()) {
+      const mat = new StandardMaterial('moon' + i, scene);
+      mat.diffuseColor = Color3.FromHexString(mo.color);
+      mat.emissiveColor = Color3.FromHexString(mo.glow);
+      mat.specularColor = new Color3(0.15, 0.15, 0.18);
+      mat.fogEnabled = false;
+      const at = new Vector3(...mo.at);
+      const moon = MeshBuilder.CreateSphere('moon', { diameter: mo.size, segments: 24 }, scene);
+      moon.position = at;
+      moon.material = mat;
+      moon.isPickable = false;
+      if (mo.ring) {
+        const ring = MeshBuilder.CreateTorus('moonRing', { diameter: mo.size * 1.77, thickness: mo.size * 0.034, tessellation: 64 }, scene);
+        ring.position = at.clone();
+        ring.rotation.x = 1.2;
+        ring.rotation.z = 0.3;
+        ring.material = mat;
+        ring.isPickable = false;
+      }
+    }
 
     const r = rng(7);
     const star = MeshBuilder.CreateSphere('star', { diameter: 1.6, segments: 2 }, scene);
     star.material = m.star;
-    for (let i = 0; i < 260; i++) {
+    for (let i = 0; i < look.sky.stars; i++) {
       const th = r() * Math.PI * 2;
       const ph = r() * 1.2;
       const inst = star.createInstance('s' + i);
@@ -267,7 +313,7 @@ export class World {
     }
     star.isVisible = false;
 
-    // Rolling land around the play area.
+    // Rolling land around the play area: valleys in one colour, hilltops in another.
     const half = (this.size * TILE) / 2;
     const flat = (x: number, z: number) => Math.min(1, Math.max(0, (Math.max(Math.abs(x), Math.abs(z)) - half - 6) / 40));
     const hAt = (x: number, z: number) =>
@@ -275,6 +321,7 @@ export class World {
     const g = MeshBuilder.CreateGround('land', { width: 760, height: 760, subdivisions: 140, updatable: true }, scene);
     const pos = g.getVerticesData(VertexBuffer.PositionKind)!;
     const cols: number[] = [];
+    const [low, high, accent] = [look.land.low, look.land.high, look.land.accent].map((c) => c.map((v) => v / 255));
     for (let i = 0; i < pos.length; i += 3) {
       const x = pos[i];
       const z = pos[i + 2];
@@ -282,7 +329,7 @@ export class World {
       pos[i + 1] = y;
       const t = Math.min(1, Math.max(0, (y + 2) / 12));
       const k = ((Math.sin(x * 0.2) * Math.cos(z * 0.18) + 1) / 2) * 0.3;
-      cols.push(0.08 * (1 - t) + 0.22 * t + 0.3 * k * (1 - t), 0.27 * (1 - t) + 0.16 * t + 0.6 * k * (1 - t), 0.27 * (1 - t) + 0.42 * t + 0.45 * k * (1 - t), 1);
+      cols.push(...[0, 1, 2].map((c) => low[c] * (1 - t) + high[c] * t + accent[c] * k * (1 - t)), 1);
     }
     g.updateVerticesData(VertexBuffer.PositionKind, pos);
     g.setVerticesData(VertexBuffer.ColorKind, cols);
@@ -299,31 +346,49 @@ export class World {
     for (let i = 0; i < 30; i++) {
       const a = (i / 30) * Math.PI * 2 + r() * 0.2;
       const d = 250 + r() * 60;
-      const h = 22 + r() * 40;
-      const mt = MeshBuilder.CreateCylinder('mt', { height: h, diameterTop: r() * 10, diameterBottom: 50 + r() * 50, tessellation: 6 }, scene);
-      mt.position = new Vector3(Math.cos(a) * d, h / 2 - 4, Math.sin(a) * d);
+      const { mesh: mt, height } = peakShape(scene, look.peaks.style, r);
+      mt.position = new Vector3(Math.cos(a) * d, height / 2 - 4, Math.sin(a) * d);
       mt.rotation.y = r() * 3;
       mt.material = m.rock;
       mt.isPickable = false;
     }
 
-    // Glowing giant flora beyond the edge of the map.
-    for (let i = 0; i < 90; i++) {
+    // Giant, glowing trees of the planet's kind beyond the edge of the map.
+    const { trunk, canopy } = treeShapes(scene, look.tree.style);
+    const giant = (col: string) => {
+      const mat = new StandardMaterial('giant', scene);
+      mat.diffuseColor = Color3.FromHexString(col);
+      mat.emissiveColor = Color3.FromHexString(col).scale(0.75);
+      mat.specularColor = new Color3(0.1, 0.1, 0.1);
+      return mat;
+    };
+    const canopyB = canopy.clone('giantB');
+    canopyB.makeGeometryUnique();
+    const out = { trunk: [] as number[], a: [] as number[], b: [] as number[] };
+    for (let i = 0; i < look.giants.count; i++) {
       const a = r() * Math.PI * 2;
       const d = half * 1.15 + r() * 120;
       const x = Math.cos(a) * d;
       const z = Math.sin(a) * d;
       if (Math.abs(x) < half + 6 && Math.abs(z) < half + 6) continue;
-      const y = hAt(x, z);
-      const s = 1.2 + r() * 1.8;
-      const stem = MeshBuilder.CreateCylinder('stem', { height: 6 * s, diameterTop: 0.35 * s, diameterBottom: 0.8 * s, tessellation: 8 }, scene);
-      stem.position = new Vector3(x, y + 3 * s, z);
-      stem.material = m.stem;
-      const cap = MeshBuilder.CreateSphere('cap', { diameter: 4 * s, slice: 0.55, segments: 12 }, scene);
-      cap.position = new Vector3(x, y + 6 * s, z);
-      cap.scaling.y = 0.55;
-      cap.material = r() < 0.55 ? m.cyan : m.mag;
-      for (const mesh of [stem, cap]) mesh.isPickable = false;
+      const sc = look.giants.scale * (0.6 + r() * 0.9);
+      const at = new Vector3(x, hAt(x, z) - 0.2, z);
+      const rot = Quaternion.RotationYawPitchRoll(r() * 6.28, (r() - 0.5) * 0.1, 0);
+      const scale = new Vector3(sc, sc * (0.85 + r() * 0.4), sc);
+      pushMatrix(out.trunk, at, scale, rot);
+      pushMatrix(r() < 0.55 ? out.a : out.b, at, scale, rot);
+    }
+    for (const [mesh, mats, mat] of [
+      [trunk, out.trunk, m.stem],
+      [canopy, out.a, giant(look.giants.a)],
+      [canopyB, out.b, giant(look.giants.b)],
+    ] as const) {
+      mesh.material = mat;
+      mesh.isPickable = false;
+      mesh.setEnabled(mats.length > 0);
+      if (!mats.length) continue;
+      mesh.thinInstanceSetBuffer('matrix', new Float32Array(mats), 16, true);
+      mesh.thinInstanceRefreshBoundingInfo();
     }
   }
 
@@ -342,29 +407,74 @@ export class World {
     return { mesh, tex };
   }
 
+  /**
+   * Paints the planet's ground once: soft patches of two colours, small flecks, and the deposits
+   * on top with crisp edges so it's clear which tiles they cover.
+   */
+  private paintGroundBase(s: GameState) {
+    const n = this.size;
+    const g = this.look.ground;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = n * PX;
+    const ctx = canvas.getContext('2d')!;
+    // Patches: a smooth noise field, a pixel per tile, stretched over the whole map with smoothing.
+    const small = document.createElement('canvas');
+    small.width = small.height = n;
+    const sctx = small.getContext('2d')!;
+    const img = sctx.createImageData(n, n);
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n; x++) {
+        const t = smooth(0.35, 0.7, noise(x / 9, y / 9, s.seed) * 0.7 + noise(x / 3.5, y / 3.5, s.seed + 1) * 0.3);
+        const v = mix(y * n + x, 3) * 8 - 4;
+        const o = ((n - 1 - y) * n + x) * 4;
+        for (let c = 0; c < 3; c++) img.data[o + c] = g.base[c] + (g.patch[c] - g.base[c]) * t + v;
+        img.data[o + 3] = 255;
+      }
+    }
+    sctx.putImageData(img, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(small, 0, 0, n * PX, n * PX);
+    // Flecks: a few dots per tile, like moss, grass or frost.
+    ctx.fillStyle = g.fleck;
+    for (let i = 0; i < n * n; i++) {
+      for (let k = 0; k < 3; k++) {
+        if (mix(i, 90 + k) > 0.55) continue;
+        ctx.globalAlpha = 0.05 + mix(i, 95 + k) * 0.12;
+        const px = (i % n) * PX + Math.floor(mix(i, 100 + k) * (PX - 2));
+        const py = (n - 1 - Math.floor(i / n)) * PX + Math.floor(mix(i, 110 + k) * (PX - 2));
+        ctx.fillRect(px, py, 2, 2);
+      }
+    }
+    ctx.globalAlpha = 1;
+    const deposit: Record<number, readonly [number, number, number]> = {
+      [LUMENITE]: g.lumenite ?? [84, 56, 138],
+      [FERRITE]: g.ferrite ?? [128, 62, 36],
+      [ICE]: g.ice ?? [132, 182, 204],
+    };
+    for (let i = 0; i < n * n; i++) {
+      const c = deposit[s.terrain[i]];
+      if (!c) continue;
+      const v = hash(i, 3) * 12 - 6;
+      ctx.fillStyle = `rgb(${c[0] + v},${c[1] + v},${c[2] + v})`;
+      ctx.fillRect((i % n) * PX, (n - 1 - Math.floor(i / n)) * PX, PX, PX);
+    }
+    return canvas;
+  }
+
   /** Paints terrain, territory shading and the border onto the ground. */
   private drawGround(s: GameState) {
     const n = this.size;
     const ctx = this.groundTex.getContext() as CanvasRenderingContext2D;
     const land = territory(s);
-    const base: Record<number, [number, number, number]> = {
-      0: [26, 82, 78],
-      [LUMENITE]: [84, 56, 138],
-      [FERRITE]: [128, 62, 36],
-      [ICE]: [132, 182, 204],
-    };
+    this.groundBase ??= this.paintGroundBase(s);
+    ctx.drawImage(this.groundBase, 0, 0);
+    // Outside the territory the ground is shaded darker.
+    ctx.fillStyle = 'rgba(0,0,0,0.48)';
     for (let y = 0; y < n; y++) {
-      for (let x = 0; x < n; x++) {
-        const i = y * n + x;
-        const [r, g, b] = base[s.terrain[i]] ?? base[0];
-        const v = hash(i, 3) * 12 - 6;
-        const k = land[i] ? 1 : 0.52;
-        ctx.fillStyle = `rgb(${(r + v) * k},${(g + v) * k},${(b + v) * k})`;
-        ctx.fillRect(x * PX, (n - 1 - y) * PX, PX, PX);
-      }
+      for (let x = 0; x < n; x++) if (!land[y * n + x]) ctx.fillRect(x * PX, (n - 1 - y) * PX, PX, PX);
     }
     // Faint grid inside the territory, and a bright border around it.
-    ctx.fillStyle = 'rgba(190,255,245,0.07)';
+    ctx.fillStyle = this.look.ground.grid;
     for (let y = 0; y < n; y++) {
       for (let x = 0; x < n; x++) {
         if (!land[y * n + x]) continue;
@@ -372,7 +482,7 @@ export class World {
         ctx.fillRect(x * PX, (n - 1 - y) * PX, 1, PX);
       }
     }
-    ctx.fillStyle = 'rgba(83,240,224,0.9)';
+    ctx.fillStyle = this.look.ground.border;
     for (let y = 0; y < n; y++) {
       for (let x = 0; x < n; x++) {
         if (!land[y * n + x]) continue;
@@ -387,10 +497,11 @@ export class World {
     this.groundTex.update();
   }
 
-  /** Meshes drawn many times over with thin instances: roads, trees, rocks and deposits. */
+  /** Meshes drawn many times over with thin instances: roads, trees, rocks, deposits and small plants. */
   private buildProps(): Record<PropKind | 'road', Mesh> {
     const scene = this.scene;
     const m = this.m;
+    const look = this.look;
     const base = (mesh: Mesh, mat: StandardMaterial, lift: number, shadow = true) => {
       mesh.bakeTransformIntoVertices(Matrix.Translation(0, lift, 0));
       mesh.material = mat;
@@ -400,21 +511,33 @@ export class World {
       if (shadow) this.shadows.addShadowCaster(mesh);
       return mesh;
     };
-    const canopy = (name: string, mat: StandardMaterial) => {
-      const c = MeshBuilder.CreateSphere(name, { diameter: 1.9, segments: 6 }, scene);
-      c.scaling.y = 0.72;
-      c.bakeCurrentTransformIntoVertices();
-      return base(c, mat, 2.45);
+    const mat = (name: string, col: string, glow: string) => {
+      const mm = new StandardMaterial(name, scene);
+      mm.diffuseColor = Color3.FromHexString(col);
+      mm.emissiveColor = Color3.FromHexString(glow);
+      mm.specularColor = new Color3(0.15, 0.15, 0.18);
+      return mm;
+    };
+    const tree = treeShapes(scene, look.tree.style);
+    const plant = clutterShape(scene, look.clutter.style);
+    // A second copy of a shape, for its second colour, with geometry of its own.
+    const twin = (mesh: Mesh, name: string) => {
+      const c = mesh.clone(name);
+      c.makeGeometryUnique();
+      return c;
     };
     return {
       road: base(MeshBuilder.CreateBox('road', { width: TILE * 0.98, height: 0.12, depth: TILE * 0.98 }, scene), m.road, 0.06, false),
-      trunk: base(MeshBuilder.CreateCylinder('trunk', { height: 2.3, diameterTop: 0.14, diameterBottom: 0.38, tessellation: 6 }, scene), m.stem, 1.15),
-      canopyA: canopy('canopyA', m.canopyA),
-      canopyB: canopy('canopyB', m.canopyB),
-      rock: base(MeshBuilder.CreatePolyhedron('rock', { type: 2, size: 0.62 }, scene), m.stone, 0.3),
+      trunk: base(tree.trunk, m.stem, 0),
+      canopyA: base(tree.canopy, m.canopyA, 0),
+      canopyB: base(twin(tree.canopy, 'canopyB'), m.canopyB, 0),
+      rock: base(MeshBuilder.CreatePolyhedron('rock', { type: 2, size: 0.62 }, scene), mat('boulder', look.rock.color, look.rock.glow), 0.3),
       lumenite: base(MeshBuilder.CreateCylinder('lum', { height: 1.6, diameterTop: 0, diameterBottom: 0.42, tessellation: 5 }, scene), m.vio, 0.75),
       ferrite: base(MeshBuilder.CreatePolyhedron('fer', { type: 1, size: 0.34 }, scene), m.rust, 0.15),
       ice: base(MeshBuilder.CreateCylinder('ice', { height: 1.1, diameterTop: 0, diameterBottom: 0.5, tessellation: 4 }, scene), m.ice, 0.5),
+      // Small plants are too small for shadows to matter, and there are a lot of them.
+      plantA: base(plant, mat('plantA', look.clutter.a, look.clutter.aGlow), 0, false),
+      plantB: base(twin(plant, 'plantB'), mat('plantB', look.clutter.b, look.clutter.bGlow), 0, false),
     };
   }
 
@@ -443,7 +566,8 @@ export class World {
 
   private syncNature(s: GameState) {
     const occ = occupancy(s);
-    const out: Record<PropKind, number[]> = { trunk: [], canopyA: [], canopyB: [], rock: [], lumenite: [], ferrite: [], ice: [] };
+    const out = Object.fromEntries(PROP_KINDS.map((k) => [k, [] as number[]])) as Record<PropKind, number[]>;
+    const look = this.look;
     const n = s.size;
     for (let i = 0; i < n * n; i++) {
       const tx = (i % n) + 0.5;
@@ -456,7 +580,7 @@ export class World {
         const rot = Quaternion.RotationYawPitchRoll(hash(i, 5) * 6.28, (hash(i, 6) - 0.5) * 0.12, 0);
         const scale = new Vector3(sc, sc * (0.9 + hash(i, 7) * 0.35), sc);
         this.pushMatrix(out.trunk, p.x, p.z, scale, rot);
-        this.pushMatrix(hash(i, 8) < 0.62 ? out.canopyA : out.canopyB, p.x, p.z, scale, rot);
+        this.pushMatrix(hash(i, 8) < look.tree.mix ? out.canopyA : out.canopyB, p.x, p.z, scale, rot);
       }
       if (s.rocks[i] > 0) {
         // Rocks shrink as they're quarried. A rock with the average amount of stone is drawn full size.
@@ -477,7 +601,18 @@ export class World {
         }
       }
     }
-    for (const k of Object.keys(out) as PropKind[]) this.setInstances(this.props[k], out[k]);
+    // Small plants on open ground that nothing else is using.
+    for (let i = 0; i < n * n; i++) {
+      if (s.terrain[i] || s.trees[i] || s.rocks[i] || s.roads[i] || occ[i] || mix(i, 120) > look.clutter.density) continue;
+      const count = mix(i, 121) < 0.3 ? 2 : 1;
+      for (let k = 0; k < count; k++) {
+        const p = this.toWorld((i % n) + 0.15 + mix(i, 122 + k) * 0.7, Math.floor(i / n) + 0.15 + mix(i, 124 + k) * 0.7);
+        const sc = 0.7 + mix(i, 126 + k) * 0.7;
+        const rot = Quaternion.RotationYawPitchRoll(mix(i, 128 + k) * 6.28, 0, 0);
+        this.pushMatrix(mix(i, 130 + k) < 0.55 ? out.plantA : out.plantB, p.x, p.z, new Vector3(sc, sc, sc), rot);
+      }
+    }
+    for (const k of PROP_KINDS) this.setInstances(this.props[k], out[k]);
   }
 
   // ---------- per-frame sync from game state ----------

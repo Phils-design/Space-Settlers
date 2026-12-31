@@ -54,14 +54,6 @@ export function makeMaterials(scene: Scene) {
     ghostBad: mat('ghostBad', '#ff6b5e', { em: '#8f2f2a', alpha: 0.45 }),
     select: mat('select', '#ffb547', { em: '#ffb547' }),
     radius: mat('radius', '#53f0e0', { em: '#53f0e0', alpha: 0.55 }),
-    moon: mat('moon', '#e9d6ff', { em: '#9d86c9', noFog: true }),
-    moon2: mat('moon2', '#ffc79a', { em: '#c48356', noFog: true }),
-    sky: (() => {
-      const m = mat('sky', '#000000', { em: '#24184a', noFog: true });
-      m.disableLighting = true;
-      m.backFaceCulling = false;
-      return m;
-    })(),
     star: (() => {
       const m = mat('star', '#ffffff', { em: '#ffffff', noFog: true });
       m.disableLighting = true;

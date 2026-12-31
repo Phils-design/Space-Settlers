@@ -1,3 +1,4 @@
+import { biomeOf } from './biomes';
 import { BUILDINGS, CONFIG, FERRITE, ICE, LUMENITE, OPEN } from './config';
 import type { GameState } from './state';
 
@@ -51,7 +52,7 @@ export function tileInfo(s: GameState, x: number, y: number): TileInfo | null {
         ? [`Ready to fell: gives ${timberPerTree} timber`]
         : [`Sapling ${Math.floor(tree)}% grown, ready in about ${Math.ceil(((100 - tree) / 100) * CONFIG.treeGrowSec)}s`];
     lines.push(`This grove: ${plural(grown, 'grown tree')} (${grown * timberPerTree} timber)${grove.length > grown ? `, ${plural(grove.length - grown, 'sapling')}` : ''}`);
-    return { title: 'Lantern tree', lines };
+    return { title: biomeOf(s).tree, lines };
   }
   if (s.rocks[i] > 0) {
     const outcrop = patch(s, i, (j) => s.rocks[j] > 0);
