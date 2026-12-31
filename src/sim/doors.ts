@@ -63,6 +63,7 @@ const DOORS: Partial<Record<BuildingType, (level: number) => DoorSpot[]>> = {
   extractor: () => front(1.3, 1.65),
   smelter: () => front(0.95, 0.85),
   fabricator: () => front(0.85, 0.8),
+  lab: () => front(-0.7, 0.8),
 };
 
 /** The doors a building type's model has at a level. None for solar arrays and beacons. */

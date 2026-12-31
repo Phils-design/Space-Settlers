@@ -2,6 +2,7 @@ import { add, entries, get, goodsOf, total } from './bag';
 import { BUILDINGS, CONFIG, OPEN, type Good } from './config';
 import { around, nearestDoor, stepIn, stepOut, wayIn, wayOut } from './doors';
 import { buildingDist, centre, distTo, pathLength, routeTo, type Arrive } from './path';
+import { carryMax, labOf, researchNeeds, roadSpeedFactor, workSpeed } from './research';
 import { isStorage, lv, occupancy, stats } from './rules';
 import { territory } from './territory';
 import { byId, hub, type Building, type Colonist, type GameState, type HaulDest, type Job, type Point, type Site, type Waypoint } from './state';
@@ -10,7 +11,7 @@ import { byId, hub, type Building, type Colonist, type GameState, type HaulDest,
 //   1. builders for construction sites that have work ready,
 //   2. carrying materials to construction sites,
 //   3. staffing workplaces (always leaving a couple of colonists free),
-//   4. carrying inputs to producers,
+//   4. carrying inputs to producers, then goods for research to the Research Lab,
 //   5. carrying finished goods to storage.
 
 /** How much of a site's work can be done with the materials already there. */
@@ -67,8 +68,8 @@ export function release(s: GameState, c: Colonist) {
   c.idle = 0;
 }
 
-function walk(c: Colonist, dt: number): boolean {
-  let budget = (c.offRoad ? CONFIG.offRoadSpeed : CONFIG.roadSpeed) * CONFIG.suitSpeed * dt;
+function walk(s: GameState, c: Colonist, dt: number): boolean {
+  let budget = (c.offRoad ? CONFIG.offRoadSpeed : CONFIG.roadSpeed * roadSpeedFactor(s)) * CONFIG.suitSpeed * dt;
   while (budget > 0 && c.path.length) {
     const t = c.path[0];
     const dx = t.x - c.x;
@@ -216,7 +217,7 @@ function updateHaul(s: GameState, c: Colonist, job: Extract<Job, { kind: 'haul' 
       release(s, c);
       return;
     }
-    if (!walk(c, dt)) return;
+    if (!walk(s, c, dt)) return;
     let got: number;
     if (job.fromStore) {
       add(s.reserved, job.good, -job.n);
@@ -249,7 +250,7 @@ function updateHaul(s: GameState, c: Colonist, job: Extract<Job, { kind: 'haul' 
     redirectToStore(s, c, job);
     return;
   }
-  if (!walk(c, dt)) return;
+  if (!walk(s, c, dt)) return;
   const to = byId(s, job.to)!;
   unreserveDest(s, job);
   if (job.dest === 'site') add(to.site!.have, job.good, job.n);
@@ -271,7 +272,7 @@ function updateBuild(s: GameState, c: Colonist, job: Extract<Job, { kind: 'build
     return;
   }
   if (job.stage === 'go') {
-    if (walk(c, dt)) job.stage = 'work';
+    if (walk(s, c, dt)) job.stage = 'work';
     return;
   }
   const st = b.site;
@@ -407,7 +408,7 @@ function updateWork(s: GameState, c: Colonist, job: Extract<Job, { kind: 'work' 
   const d = BUILDINGS[b.type];
   switch (job.stage) {
     case 'go':
-      if (walk(c, dt)) {
+      if (walk(s, c, dt)) {
         enter(c, b);
         job.stage = 'inside';
         job.timer = CONFIG.gatherRestSec;
@@ -437,9 +438,9 @@ function updateWork(s: GameState, c: Colonist, job: Extract<Job, { kind: 'work' 
       return;
     }
     case 'out':
-      if (walk(c, dt)) {
+      if (walk(s, c, dt)) {
         job.stage = 'harvest';
-        job.timer = lv(d.gather ? d.gather.sec : d.plant!.sec, b.level);
+        job.timer = d.gather ? lv(d.gather.sec, b.level) / workSpeed(s, b.type) : lv(d.plant!.sec, b.level);
       }
       return;
     case 'harvest': {
@@ -478,7 +479,7 @@ function updateWork(s: GameState, c: Colonist, job: Extract<Job, { kind: 'work' 
       return;
     }
     case 'back':
-      if (walk(c, dt)) {
+      if (walk(s, c, dt)) {
         // Drop the load on the pile out front and catch a breath before the next trip.
         if (c.carry) {
           add(b.out, c.carry.good, c.carry.n);
@@ -544,7 +545,7 @@ function updateHome(s: GameState, c: Colonist, job: Extract<Job, { kind: 'home' 
     release(s, c);
     return;
   }
-  if (walk(c, dt)) {
+  if (walk(s, c, dt)) {
     enter(c, to);
     release(s, c);
   }
@@ -601,6 +602,7 @@ export function assignJobs(s: GameState) {
   };
 
   const sites = s.buildings.filter((b) => b.site).sort((a, b) => a.id - b.id);
+  const carry = carryMax(s);
 
   // 1. Builders.
   for (const b of sites) {
@@ -624,7 +626,7 @@ export function assignJobs(s: GameState) {
     while (missing > 0 && free.length) {
       const src = bestSource(s, g, b);
       if (!src) return;
-      const n = Math.min(CONFIG.carryMax, fullLoads ? Infinity : missing, src.avail);
+      const n = Math.min(carry, fullLoads ? Infinity : missing, src.avail);
       if (!haul(src, b, g, n, dest)) return;
       missing -= n;
     }
@@ -659,6 +661,16 @@ export function assignJobs(s: GameState) {
     for (const g of goodsOf(d.recipe.in)) supply(b, g, get(d.recipe.in, g) * CONFIG.inCycles - get(b.inv, g) - get(b.incoming, g), 'input', true);
   }
 
+  // 4b. Goods for research the player has picked, carried to the Research Lab.
+  const lab = labOf(s);
+  if (lab && !lab.site) {
+    const need = researchNeeds(s);
+    for (const g of goodsOf(need)) {
+      if (!free.length) return;
+      supply(lab, g, get(need, g) - get(lab.incoming, g), 'input');
+    }
+  }
+
   // 5. Finished goods to storage, fullest buildings first. Each good has its own storage limit.
   const cap = stats(s).storageCap;
   const room = (g: Good) => cap - get(s.stock, g) - get(s.toStore, g);
@@ -675,8 +687,8 @@ export function assignJobs(s: GameState) {
     for (const g of goodsOf(b.out)) {
       let avail = Math.floor(get(b.out, g) - get(b.outReserved, g));
       while (avail >= 1 && room(g) >= 1 && free.length) {
-        const n = Math.min(CONFIG.carryMax, avail, Math.floor(room(g)));
-        if (making && n < Math.min(CONFIG.carryMax, Math.floor(room(g)))) break;
+        const n = Math.min(carry, avail, Math.floor(room(g)));
+        if (making && n < Math.min(carry, Math.floor(room(g)))) break;
         if (!haul({ b, avail, store: false }, store, g, n, 'store')) break;
         avail -= n;
       }

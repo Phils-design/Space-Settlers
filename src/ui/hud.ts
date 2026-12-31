@@ -1,5 +1,5 @@
 import { entries, get, total } from '../sim/bag';
-import { BUILDABLE, BUILDINGS, CONFIG, GOOD_INFO, GOODS, type Bag, type BuildingType, type Good } from '../sim/config';
+import { BUILDABLE, BUILDINGS, GOOD_INFO, GOODS, type Bag, type BuildingType, type Good } from '../sim/config';
 import {
   buildBlocker,
   buildingStatus,
@@ -10,11 +10,35 @@ import {
   hubLevel,
   lv,
   maxCountOf,
+  researchBlocker,
+  researchFinishBlocker,
+  researchFinishCost,
+  researchLeft,
   siteState,
   speedUpBlocker,
   speedUpCost,
   stats,
 } from '../sim/game';
+import {
+  activeResearch,
+  BRANCHES,
+  comingSoon,
+  deliveredFor,
+  extraHousing,
+  hubNeeded,
+  labOf,
+  labSpeed,
+  powerGenFactor,
+  recipeOut,
+  RESEARCH,
+  RESEARCH_BY_ID,
+  researchCost,
+  researched,
+  researchSec,
+  storageFactor,
+  workSpeed,
+  type ResearchId,
+} from '../sim/research';
 import { IssueWatch } from '../sim/alerts';
 import { BUILDING_SCALE } from '../render/scale';
 import { tileInfo } from '../sim/inspect';
@@ -27,7 +51,8 @@ export type Mode =
   | { kind: 'view' }
   | { kind: 'menu' }
   | { kind: 'place'; type: BuildingType; x: number; y: number }
-  | { kind: 'road'; anchor: { x: number; y: number } | null; remove: boolean };
+  | { kind: 'road'; anchor: { x: number; y: number } | null; remove: boolean }
+  | { kind: 'research' };
 
 export interface UiState {
   mode: Mode;
@@ -35,6 +60,8 @@ export interface UiState {
   goalsMin: boolean;
   /** The goods list under the storage chip is open. */
   goodsOpen: boolean;
+  /** The project picked in the research tree, to show its card. */
+  researchSel?: ResearchId;
   settings: boolean;
   confirmReset: boolean;
   confirmDemolish: boolean;
@@ -55,7 +82,9 @@ export function fmtTime(sec: number) {
   if (sec < 60) return `${sec}s`;
   const m = Math.floor(sec / 60);
   if (m < 60) return `${m}m ${String(sec % 60).padStart(2, '0')}s`;
-  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ${String(m % 60).padStart(2, '0')}m`;
+  return `${Math.floor(h / 24)}d ${h % 24}h`;
 }
 
 const n = (v: number) => Math.floor(v).toLocaleString('en-US');
@@ -107,6 +136,7 @@ function patchAttributes(to: Element, from: Element) {
 export function goalList(s: GameState): [string, boolean][] {
   const has = (t: BuildingType, level = 1) => s.buildings.some((b) => b.type === t && b.level >= level);
   const lvl = hubLevel(s);
+  const picked = [...(s.research?.done ?? []), ...(s.research?.active ?? []).map((a) => a.id)];
   return [
     ['Place a Lumber Camp near the glowing trees', s.buildings.some((b) => b.type === 'lumber')],
     ['Link it to the Command Hub with a road', s.buildings.some((b) => b.type === 'lumber' && connected(s, b))],
@@ -114,16 +144,20 @@ export function goalList(s: GameState): [string, boolean][] {
     ['Build a Sawmill and make 10 planks', (s.made.planks ?? 0) >= 10],
     ['Build a Habitat so more colonists arrive', has('habitat')],
     ['Upgrade the Command Hub to level 2', lvl >= 2],
+    ['Build a Research Lab', has('lab')],
+    ['Research Hand Tools: tap Research, then Hand Tools', researched(s, 'tools')],
     ['Build a Solar Array for more power', has('solar')],
     ['Build an Ice Drill and a Hydroponics Farm', has('icedrill') && has('farm')],
+    ['Research Extraction, and tap Finish now to spend a crystal instead of waiting', researched(s, 'extraction')],
     ['Build an Ore Mine on the rust-red ground', has('mine')],
     ['Build a Lumenite Extractor on the violet crystals', has('extractor')],
     ['Upgrade the Command Hub to level 3', lvl >= 3],
+    ['Start your first tier 3 research', picked.some((id) => RESEARCH_BY_ID[id].tier >= 3)],
   ];
 }
 
-/** The goals walk a new player through the first Command Hub levels, then step aside. */
-export const showGoals = (s: GameState) => hubLevel(s) < CONFIG.goalsUntilHub;
+/** The goals walk a new player through the first Command Hub levels and research, then step aside. */
+export const showGoals = (s: GameState) => goalList(s).some(([, done]) => !done);
 
 /** The goal the player is on, 1-based (one past the last when all are done). */
 export function goalStage(s: GameState): number {
@@ -198,6 +232,7 @@ export class Hud {
         <span class="chip${lowPower ? ' warn' : ''}" title="Power made / used">${ICON.power}${st.powerGen}<small>/${st.powerUse}</small></span>
         <button class="chip tap${ui.goodsOpen ? ' on' : ''}${anyFull ? ' full' : ''}" data-action="goods" aria-expanded="${ui.goodsOpen}" aria-label="Goods in storage">${ICON.box}${n(st.storageCap)}<i class="chev">${ui.goodsOpen ? '▴' : '▾'}</i></button>
         <span class="chip" title="Quantum Crystals">${ICON.crystal}${s.crystals}</span>
+        ${this.researchChip(s)}
       </div>
       <button class="iconbtn" data-action="recentre" aria-label="Recentre camera">${ICON.target}</button>
       <button class="iconbtn${ui.fbUnseen ? ' dot' : ''}" data-action="settings" aria-label="Menu">${ICON.menu}</button>`,
@@ -269,9 +304,11 @@ export class Hud {
     const toolbar = `<div class="toolbar">
       <button class="tool${m.kind === 'menu' ? ' on' : ''}" data-action="build">${ICON.build}Build</button>
       <button class="tool${m.kind === 'road' ? ' on' : ''}" data-action="road">${ICON.road}Roads</button>
+      <button class="tool${m.kind === 'research' ? ' on' : ''}" data-action="research">${ICON.flask}Research</button>
     </div>`;
     let html = '';
     if (m.kind === 'menu') html = this.buildSheet(s) + toolbar;
+    else if (m.kind === 'research') html = this.researchSheet(s, ui) + toolbar;
     else if (m.kind === 'place') html = this.placeBar(s, m);
     else if (m.kind === 'road') html = this.roadBar(m);
     else {
@@ -405,18 +442,18 @@ export class Hud {
     }
 
     const facts: string[] = [];
-    if (d.population) facts.push(`<span>Colonists <b>+${lv(d.population, L)}</b></span>`);
-    if (d.storage) facts.push(`<span>Holds <b>${n(lv(d.storage, L))}</b> of each good</span>`);
-    if (d.powerGen) facts.push(`<span>Power <b>+${lv(d.powerGen, L)}</b></span>`);
+    if (d.population) facts.push(`<span>Colonists <b>+${lv(d.population, L) + extraHousing(s, b.type)}</b></span>`);
+    if (d.storage) facts.push(`<span>Holds <b>${n(lv(d.storage, L) * storageFactor(s))}</b> of each good</span>`);
+    if (d.powerGen) facts.push(`<span>Power <b>+${Math.round(lv(d.powerGen, L) * powerGenFactor(s, b.type))}</b></span>`);
     if (d.powerUse) facts.push(`<span>Power use <b>${lv(d.powerUse, L)}</b></span>`);
     if (d.territory) facts.push(`<span>Claims land <b>${lv(d.territory, L)} tiles</b> out</span>`);
     let work = '';
     if (d.workers) {
       const lines: string[] = [`<div class="worker">${ICON.people}<span>${this.workerLine(s, b)}</span></div>`];
       if (d.recipe) {
-        const sec = lv(d.recipe.sec, L) / (d.powerUse ? Math.max(0.01, st.powerRatio) : 1);
+        const sec = lv(d.recipe.sec, L) / workSpeed(s, b.type) / (d.powerUse ? Math.max(0.01, st.powerRatio) : 1);
         const ins = entries(d.recipe.in).length ? goodsRow(d.recipe.in) : '<span class="g">nothing</span>';
-        lines.push(`<div class="recipe">${ins}<span class="arrow">→</span>${goodsRow(d.recipe.out)}<small>every ${sec < 10 ? sec.toFixed(1) : Math.round(sec)}s</small></div>`);
+        lines.push(`<div class="recipe">${ins}<span class="arrow">→</span>${goodsRow(recipeOut(s, b.type, d.recipe.out))}<small>every ${sec < 10 ? sec.toFixed(1) : Math.round(sec)}s</small></div>`);
         lines.push(`<div class="progress thin"><i style="width:${(b.progress * 100).toFixed(0)}%"></i></div>`);
         const inv = entries(d.recipe.in).length ? `<span>In stock ${goodsRow(Object.fromEntries(entries(d.recipe.in).map(([g]) => [g, get(b.inv, g)])))}</span>` : '';
         lines.push(`<div class="facts">${inv}<span>Ready ${total(b.out) ? goodsRow(b.out) : '<b>0</b>'}</span></div>`);
@@ -441,6 +478,7 @@ export class Hud {
         );
       }
       if (d.plant) lines.push(`<div class="facts"><span>Trees nearby <b>${treesNear(s, b, lv(d.plant.radius, L))}/${d.plant.maxTrees}</b></span></div>`);
+      if (b.type === 'lab') lines.push(this.labLines(s, b));
       work = lines.join('');
     }
     let action = '';
@@ -463,6 +501,106 @@ export class Hud {
       ${work}
       ${warns}
       <div class="actions">${btns.join('')}</div>${action}</div>`;
+  }
+
+  // ---------- research ----------
+
+  /** A chip in the top bar with the time left on the running research, which opens the tree. */
+  private researchChip(s: GameState) {
+    const a = s.research?.active.find((x) => x.started);
+    if (!a) return '';
+    return `<button class="chip tap" data-action="research" aria-label="Research: ${RESEARCH_BY_ID[a.id].name}">${ICON.flask}${fmtTime(researchLeft(s, a.id))}</button>`;
+  }
+
+  /** How a project stands, in a word or two, for its node in the tree. */
+  private nodeState(s: GameState, id: ResearchId): { cls: string; text: string } {
+    const r = RESEARCH_BY_ID[id];
+    if (researched(s, id)) return { cls: 'done', text: 'Researched' };
+    const a = activeResearch(s, id);
+    if (a) return { cls: 'active', text: a.started ? fmtTime(researchLeft(s, id)) : 'Goods on the way' };
+    if (comingSoon(r)) return { cls: 'soon', text: 'Coming soon' };
+    if (hubLevel(s) < hubNeeded(r)) return { cls: 'locked', text: `${ICON.lock} Hub ${hubNeeded(r)}` };
+    if (r.needs.some((x) => !researched(s, x))) return { cls: 'locked', text: 'Needs earlier research' };
+    return { cls: 'ready', text: fmtTime(researchSec(r) / labSpeed(labOf(s))) };
+  }
+
+  private researchSheet(s: GameState, ui: UiState) {
+    const lab = labOf(s);
+    const tiers = Math.max(...RESEARCH.map((r) => r.tier));
+    const done = s.research?.done.length ?? 0;
+    const head = `<div class="tree-head"></div>${Array.from({ length: tiers }, (_, i) => `<div class="tree-head"><b>Tier ${i + 1}</b><small>Hub ${Math.max(i + 1, BUILDINGS.lab.unlock)}</small></div>`).join('')}`;
+    const rows = BRANCHES.map((br) => {
+      const cells = Array.from({ length: tiers }, (_, i) => {
+        const r = RESEARCH.find((x) => x.branch === br.id && x.tier === i + 1);
+        if (!r) return '<div class="node empty"></div>';
+        const st = this.nodeState(s, r.id);
+        return `<button class="node ${st.cls}${ui.researchSel === r.id ? ' sel' : ''}" data-action="research-pick" data-arg="${r.id}"><b>${r.name}</b><small>${st.text}</small></button>`;
+      }).join('');
+      return `<div class="branch"><b>${br.name}</b>${br.soon ? '<small>Coming soon</small>' : ''}</div>${cells}`;
+    }).join('');
+    const intro = !lab
+      ? `<p class="hint">${hubLevel(s) < BUILDINGS.lab.unlock ? `Research starts with the Research Lab, which unlocks at Command Hub level ${BUILDINGS.lab.unlock}.` : 'Build a Research Lab to start research. You can pick a project now and carriers will bring its goods once the Lab is up.'}</p>`
+      : `<p class="hint">Pick a project. Carriers bring its goods to the Lab, then the scientist works on it, even while the game is closed.</p>`;
+    const sel = ui.researchSel ?? s.research?.active[0]?.id;
+    return `<div class="sheet research" data-key="research"><header><h2>Research</h2><span>${done} of ${RESEARCH.length} researched</span></header>
+      ${intro}
+      <div class="tree-wrap"><div class="tree" style="grid-template-columns: 86px repeat(${tiers}, 112px)">${head}${rows}</div></div>
+      <p class="hint">Tiers 7 to 20 arrive with later Command Hub levels.</p>
+      ${sel ? this.researchCard(s, sel) : ''}</div>`;
+  }
+
+  /** The card for one project: what it does, what it costs, and what you can do with it now. */
+  private researchCard(s: GameState, id: ResearchId) {
+    const r = RESEARCH_BY_ID[id];
+    const cost = researchCost(r);
+    const a = activeResearch(s, id);
+    const branch = BRANCHES.find((b) => b.id === r.branch)!.name;
+    const lines: string[] = [`<header><b>${r.name}</b><span>${branch} · Tier ${r.tier}</span></header>`, `<p class="blurb">${r.blurb}</p>`];
+    if (r.needs.length) lines.push(`<p class="hint">Needs ${r.needs.map((x) => `${RESEARCH_BY_ID[x].name}${researched(s, x) ? ' ✓' : ''}`).join(' and ')}</p>`);
+    if (researched(s, id)) {
+      lines.push('<p class="hint ok">Researched.</p>');
+    } else if (a) {
+      if (a.started) {
+        const total = researchSec(r);
+        const p = Math.min(100, ((total - a.left) / total) * 100);
+        lines.push(
+          `<div class="timer"><div class="row"><span>Researching</span><b>${fmtTime(researchLeft(s, id))}</b></div><div class="progress"><i style="width:${p.toFixed(1)}%"></i></div></div>`,
+        );
+      } else {
+        const have = deliveredFor(s).get(id) ?? {};
+        const lab = labOf(s);
+        const mats = entries(cost)
+          .map(([g, need]) => {
+            const got = get(have, g);
+            const coming = lab ? get(lab.incoming, g) : 0;
+            return `<span class="mat${got >= need ? ' ok' : ''}">${GOOD_ICON[g]}${got}/${need}${coming && got < need ? `<small> +${coming} coming</small>` : ''}</span>`;
+          })
+          .join('');
+        lines.push(`<p class="hint">Carriers are bringing the goods. The ${fmtTime(researchLeft(s, id))} timer starts once they're all at the Lab.</p><div class="mats">${mats}</div>`);
+      }
+      const blocked = researchFinishBlocker(s, id);
+      lines.push(
+        `<div class="actions"><button class="btn violet" data-action="research-finish" data-arg="${id}" ${blocked ? 'disabled' : ''}>${ICON.crystal} Finish now · ${researchFinishCost(s, id)}</button><button class="btn ghost" data-action="research-cancel" data-arg="${id}">Cancel</button></div>`,
+      );
+      if (blocked) lines.push(`<p class="hint">${blocked}.</p>`);
+    } else {
+      const blocked = researchBlocker(s, id);
+      lines.push(`<div class="facts"><span>Goods <span class="cost inline">${goodsRow(cost, s.stock)}</span></span><span>Time <b>${fmtTime(researchLeft(s, id))}</b></span></div>`);
+      lines.push(`<div class="actions"><button class="btn" data-action="research-start" data-arg="${id}" ${blocked ? 'disabled' : ''}>${ICON.flask} Research</button></div>`);
+      if (blocked) lines.push(`<p class="hint">${blocked}.</p>`);
+    }
+    return `<div class="rcard" data-key="rcard-${id}">${lines.join('')}</div>`;
+  }
+
+  /** The Lab's panel: what it's working on, and a way into the tree. */
+  private labLines(s: GameState, b: Building) {
+    const a = s.research?.active[0];
+    const speed = labSpeed(b);
+    const what = a
+      ? `<div class="facts"><span>Researching <b>${RESEARCH_BY_ID[a.id].name}</b></span><span>${a.started ? `Time left <b>${fmtTime(researchLeft(s, a.id))}</b>` : 'Goods on the way'}</span></div>`
+      : '<div class="facts"><span>No research underway</span></div>';
+    return `${what}${speed > 1 ? `<div class="facts"><span>Research speed <b>+${Math.round((speed - 1) * 100)}%</b></span></div>` : ''}
+      <div class="actions"><button class="btn violet" data-action="research">${ICON.flask} Open research</button></div>`;
   }
 
   // ---------- labels over buildings ----------
@@ -504,6 +642,10 @@ export class Hud {
         continue;
       }
       if (warn) out.push({ id: b.id, ...c, html: `<span class="pill warn">${warn}</span>` });
+      else if (b.type === 'lab' && b === labOf(s)) {
+        const a = s.research?.active[0];
+        if (a) out.push({ id: b.id, ...c, html: `<span class="pill">${ICON.flask}${a.started ? fmtTime(researchLeft(s, a.id)) : 'Goods on the way'}</span>` });
+      }
     }
     this.labelInfo = out;
   }
