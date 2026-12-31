@@ -3,6 +3,7 @@ import { total } from '../src/sim/bag';
 import { BUILDABLE, BUILDINGS, CONFIG, type Bag, type BuildingType } from '../src/sim/config';
 import { bestSpot, countOf, maxCountOf, placeBuilding, simulate, speedUp, startUpgrade, stats } from '../src/sim/game';
 import { connectRoad } from '../src/sim/roads';
+import { BIOME_IDS, type BiomeId } from '../src/sim/biomes';
 import { createGame, hub, type GameState } from '../src/sim/state';
 
 /**
@@ -37,8 +38,8 @@ const PLAN: Step[] = [
   'fabricator',
 ];
 
-function play(seed: number) {
-  const s = createGame(seed, 0);
+function play(seed: number, biome?: BiomeId) {
+  const s = createGame(seed, 0, biome);
   const h = hub(s);
   const near = { x: h.x + 1.5, y: h.y + 1.5 };
   let t = 0;
@@ -102,6 +103,15 @@ describe('play-through', () => {
     for (const seed of [2, 7, 42, 1234]) {
       const { ok, timeline } = play(seed);
       expect(ok, `seed ${seed}:\n${timeline.join('\n')}`).toBe(true);
+    }
+  }, 120_000);
+
+  it('works on every planet', () => {
+    for (const biome of BIOME_IDS) {
+      for (const seed of [3, 99]) {
+        const { ok, timeline } = play(seed, biome);
+        expect(ok, `${biome}, seed ${seed}:\n${timeline.join('\n')}`).toBe(true);
+      }
     }
   }, 120_000);
 });

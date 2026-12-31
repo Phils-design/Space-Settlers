@@ -16,7 +16,9 @@ import {
   stats,
 } from '../sim/game';
 import { IssueWatch } from '../sim/alerts';
+import { swatch } from '../render/biomes';
 import { BUILDING_SCALE } from '../render/scale';
+import { BIOME_IDS, BIOMES, biomeOf, type BiomeId } from '../sim/biomes';
 import { tileInfo } from '../sim/inspect';
 import { treesNear } from '../sim/jobs';
 import { connected } from '../sim/path';
@@ -108,9 +110,9 @@ export function goalList(s: GameState): [string, boolean][] {
   const has = (t: BuildingType, level = 1) => s.buildings.some((b) => b.type === t && b.level >= level);
   const lvl = hubLevel(s);
   return [
-    ['Place a Lumber Camp near the glowing trees', s.buildings.some((b) => b.type === 'lumber')],
+    [`Place a Lumber Camp near the ${biomeOf(s).trees}`, s.buildings.some((b) => b.type === 'lumber')],
     ['Link it to the Command Hub with a road', s.buildings.some((b) => b.type === 'lumber' && connected(s, b))],
-    ['Build a Quarry next to the grey rocks', has('quarry')],
+    [`Build a Quarry next to the ${biomeOf(s).rocks}`, has('quarry')],
     ['Build a Sawmill and make 10 planks', (s.made.planks ?? 0) >= 10],
     ['Build a Habitat so more colonists arrive', has('habitat')],
     ['Upgrade the Command Hub to level 2', lvl >= 2],
@@ -215,9 +217,13 @@ export class Hud {
     this.set(
       this.menu,
       ui.confirmReset
-        ? `<h2>Start a new colony?</h2><p>Your current colony will be deleted. This can't be undone.</p>
-           <div class="actions"><button class="btn ghost" data-action="reset-cancel">Keep playing</button><button class="btn danger" data-action="reset-confirm">Delete and restart</button></div>`
-        : `<h2>Terraform Wars</h2><p>Prototype build. Your colony saves on this device automatically${ui.savedAt ? `, last saved ${fmtTime((Date.now() - ui.savedAt) / 1000)} ago` : ''}.</p>
+        ? `<h2>Start a new colony?</h2><p>Your current colony will be deleted. This can't be undone. Pick a planet to land on:</p>
+           <div class="planets">${BIOME_IDS.map((id) => planetButton(id, id === biomeOf(s).id)).join('')}
+             <button class="planet" data-action="reset-confirm" data-arg="any"><i class="sw any">?</i><span><b>Surprise me</b><small>Any planet but this one</small></span></button></div>
+           <div class="actions"><button class="btn ghost" data-action="reset-cancel">Keep playing</button></div>`
+        : `<h2>Terraform Wars</h2>
+           <p class="here"><i class="sw" style="${swatchStyle(biomeOf(s).id)}"></i><span>Planet <b>${biomeOf(s).name}</b></span></p>
+           <p>Prototype build. Your colony saves on this device automatically${ui.savedAt ? `, last saved ${fmtTime((Date.now() - ui.savedAt) / 1000)} ago` : ''}.</p>
            <p>Drag with one finger to move around the map. Twist two fingers to turn, slide them up or down to tilt, and pinch to zoom. With a mouse, right-drag turns and the wheel zooms. Long-press a tree, rock or deposit to see what's left in it.</p>
            <button class="btn ghost wide${ui.fbUnseen ? ' dot' : ''}" data-action="feedback">Report a bug or idea${ui.fbUnseen ? ` · ${ui.fbUnseen} new` : ''}</button>
            <div class="actions"><button class="btn ghost" data-action="settings">Close</button><button class="btn ghost" data-action="reset">New colony</button></div>
@@ -306,7 +312,7 @@ export class Hud {
       d.deposit != null
         ? `Place it on ${depositName(d.deposit)}.`
         : d.gather
-          ? `Place it near ${d.gather.node === 'tree' ? 'glowing trees' : 'grey rocks'}. The ring shows how far the worker walks.`
+          ? `Place it near ${d.gather.node === 'tree' ? biomeOf(s).trees : biomeOf(s).rocks}. The ring shows how far the worker walks.`
           : d.plant
             ? 'Place it near your Lumber Camps. The ring shows where it plants.'
             : 'Tap the ground to move it.';
@@ -533,4 +539,15 @@ export class Hud {
       }
     }
   }
+}
+
+/** A small picture of a planet: its sky over its ground, with two of its trees. */
+function swatchStyle(id: BiomeId) {
+  const c = swatch(id);
+  return `background:radial-gradient(circle at 30% 64%,${c.a} 0 15%,transparent 16%),radial-gradient(circle at 70% 58%,${c.b} 0 12%,transparent 13%),linear-gradient(${c.top},${c.sky} 50%,${c.patch} 51%,${c.ground})`;
+}
+
+function planetButton(id: BiomeId, here: boolean) {
+  const b = BIOMES[id];
+  return `<button class="planet" data-action="reset-confirm" data-arg="${id}"><i class="sw" style="${swatchStyle(id)}"></i><span><b>${b.name}${here ? ' <em>this planet</em>' : ''}</b><small>${b.blurb}</small></span></button>`;
 }

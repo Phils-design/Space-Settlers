@@ -5,6 +5,7 @@ import { advance, bestSpot, canPlace, cancelSite, demolish, hubLevel, placeBuild
 import { facing } from './sim/doors';
 import { connected } from './sim/path';
 import { buildRoad, connectRoad, removeRoad, snapRoadTile } from './sim/roads';
+import { DEFAULT_BIOME, biomeOf, isBiome, randomBiome, type BiomeId } from './sim/biomes';
 import { OLD_SAVE_KEYS, SAVE_KEY, deserialize, serialize } from './sim/save';
 import { byId, createGame, hub, type GameState } from './sim/state';
 import { STORE, getItem, setItem } from './feedback/client';
@@ -14,25 +15,36 @@ import { Hud, goalStage, type UiState } from './ui/hud';
 /** The very first colony on a device always gets the same, tested map. New colonies get a fresh one. */
 const FIRST_SEED = 1;
 const SEED_KEY = 'terraform-wars.next-seed';
+/** The planet picked for the next colony. The very first colony is on the original Glow Jungle. */
+const BIOME_KEY = 'terraform-wars.next-biome';
 /** Whether the goods list was left open, remembered on this device. */
 const GOODS_OPEN_KEY = 'terraform-wars.ui.goods-open';
 
 /** Set while a new colony is starting, so the old colony isn't saved back on the way out. */
 let resetting = false;
 let saveFailed = false;
+/** Set when this load started a new colony on a planet the player picked. */
+let landed = false;
 
 function load(): GameState {
   let seed = FIRST_SEED;
+  let biome: BiomeId = DEFAULT_BIOME;
   try {
     for (const k of OLD_SAVE_KEYS) localStorage.removeItem(k);
     const saved = deserialize(localStorage.getItem(SAVE_KEY));
     if (saved) return saved;
     seed = Number(localStorage.getItem(SEED_KEY)) || FIRST_SEED;
+    const picked = localStorage.getItem(BIOME_KEY);
+    if (isBiome(picked)) {
+      biome = picked;
+      landed = true;
+    }
     localStorage.removeItem(SEED_KEY);
+    localStorage.removeItem(BIOME_KEY);
   } catch {
     /* storage blocked: start fresh */
   }
-  return createGame(seed, Date.now());
+  return createGame(seed, Date.now(), biome);
 }
 
 /** Seconds played in this colony, sent with bug reports. Kept beside the save, not in it. */
@@ -85,6 +97,7 @@ const feedback = new FeedbackPanel({
 });
 hudRoot.append(feedback.el);
 ui.fbUnseen = feedback.unseen;
+if (landed) setTimeout(() => hud.toast(`Welcome to ${biomeOf(state).name}`), 600);
 // See whether earlier reports have news, once the game has settled.
 setTimeout(() => void feedback.refresh(true, true), 4000);
 
@@ -212,17 +225,21 @@ function act(action: string, arg?: string) {
       ui.confirmReset = false;
       ui.settings = false;
       break;
-    case 'reset-confirm':
+    case 'reset-confirm': {
+      // The planet picked, or any other planet for "Surprise me".
+      const biome = isBiome(arg) ? arg : randomBiome(Math.random(), biomeOf(state).id);
       resetting = true;
       try {
         localStorage.removeItem(SAVE_KEY);
         localStorage.removeItem(STORE.playtime);
         localStorage.setItem(SEED_KEY, String(2 + Math.floor(Math.random() * 2_000_000_000)));
+        localStorage.setItem(BIOME_KEY, biome);
       } catch {
         /* ignore */
       }
       location.reload();
       return;
+    }
     case 'recentre':
       world.focus(hubCentre().x, hubCentre().y);
       break;

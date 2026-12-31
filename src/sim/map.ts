@@ -1,3 +1,4 @@
+import { BASE_LAYOUT, type Layout } from './biomes';
 import { CONFIG, FERRITE, ICE, LUMENITE, OPEN, type Terrain } from './config';
 
 export function rng(seed: number) {
@@ -18,9 +19,10 @@ export interface MapLayers {
 /**
  * Lays out the world around a clear patch where the Command Hub sits.
  * A ring close to the hub always has a forest, rocks and one deposit of each kind,
- * so every colony can get started. More of everything is scattered further out.
+ * so every colony can get started. More of everything is scattered further out, laid out the
+ * way the planet's biome likes (see biomes.ts). The original layout gives the original map.
  */
-export function generateMap(seed: number, size: number, hub: { x: number; y: number; size: number }): MapLayers {
+export function generateMap(seed: number, size: number, hub: { x: number; y: number; size: number }, layout: Layout = BASE_LAYOUT): MapLayers {
   const r = rng(seed);
   const n = size * size;
   const terrain: Terrain[] = new Array(n).fill(OPEN);
@@ -50,9 +52,9 @@ export function generateMap(seed: number, size: number, hub: { x: number; y: num
     blob(px, py, rad, 0.45, (i) => {
       if (terrain[i] === OPEN && !rocks[i]) rocks[i] = min + Math.floor(r() * (max - min + 1));
     });
-  const forest = (px: number, py: number, rad: number, density: number) =>
+  const forest = (px: number, py: number, rad: number, density: number, fill = BASE_LAYOUT.treeFill) =>
     blob(px, py, rad, density, (i) => {
-      if (terrain[i] === OPEN && !rocks[i] && r() < 0.85) trees[i] = 100;
+      if (terrain[i] === OPEN && !rocks[i] && r() < fill) trees[i] = 100;
     });
 
   // The starter ring: nine features spread evenly around the hub, in shuffled order.
@@ -85,17 +87,17 @@ export function generateMap(seed: number, size: number, hub: { x: number; y: num
     const d = min + r() * (max - min);
     return { x: cx + Math.cos(a) * d, y: cy + Math.sin(a) * d };
   };
-  for (const t of [ICE, LUMENITE, FERRITE, ICE, LUMENITE, FERRITE, LUMENITE, FERRITE]) {
+  for (const t of layout.deposits) {
     const p = far(20, 44);
     deposit(t, p.x, p.y, 2 + r() * 1.2);
   }
-  for (let i = 0; i < 34; i++) {
+  for (let i = 0; i < layout.outcrops; i++) {
     const p = far(13, 46);
     outcrop(p.x, p.y, 1.3 + r() * 1.5);
   }
-  for (let i = 0; i < 42; i++) {
+  for (let i = 0; i < layout.forests; i++) {
     const p = far(13, 47);
-    forest(p.x, p.y, 2.5 + r() * 3, 0.55);
+    forest(p.x, p.y, (2.5 + r() * 3) * layout.forestSize, 0.55, layout.treeFill);
   }
   return { terrain, trees, rocks };
 }
