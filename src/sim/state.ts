@@ -1,6 +1,7 @@
 import { BUILDINGS, CONFIG, type Bag, type BuildingType, type Good, type Terrain } from './config';
 import { BIOMES, DEFAULT_BIOME, type BiomeId } from './biomes';
 import { generateMap } from './map';
+import type { ResearchState } from './research';
 
 export const SAVE_VERSION = 2;
 /**
@@ -133,6 +134,8 @@ export interface GameState {
   natureRev: number;
   /** Total goods made, for goals. */
   made: Bag;
+  /** Research done and underway. Missing in colonies saved before research. */
+  research?: ResearchState;
 }
 
 export function createGame(seed: number, now: number, biome: BiomeId = DEFAULT_BIOME): GameState {

@@ -18,10 +18,11 @@ This branch holds **phase 0**: a single-player prototype that runs in the browse
   - Colonists go in and out through the doors and walk round buildings, never through them. The Command Hub and depots have a door on every side, so colonists cut through them between roads.
   - The colony keeps some colonists back as carriers, so goods keep moving.
   - Carriers move goods in full loads: workplaces are topped up three at a time, and finished goods are collected once there's a full load, unless the workplace has stopped making more.
-- 15 buildings with three levels each, unlocked across Command Hub levels 1 to 3, with more of each allowed as the Hub grows.
+- 16 buildings with three levels each, unlocked across Command Hub levels 1 to 3, with more of each allowed as the Hub grows.
+- Research: a Research Lab (Command Hub 2) with a scientist inside. Pick a project in the research tree (the Research button), carriers bring its goods to the Lab, then a timer runs, even while the game is closed. Crystals finish it early (about 100 for a day left). Six branches and a tier per Hub level; tiers 1 to 3 (about an hour in all) work now, Terraforming and Fleet show as coming soon, and higher tiers wait for higher Hub levels. Rules and the tree are in `src/sim/research.ts`.
 - Roads that matter: free to lay, auto-routed around obstacles, and colonists walk faster on them. A building only works once a road links it to the Command Hub.
 - Power and housing limits, per-good storage, and a crystal speed-up that finishes a build once its materials are in storage.
-- A goals checklist that walks a new player from the first Lumber Camp to Command Hub level 3, then steps aside.
+- A goals checklist that walks a new player from the first Lumber Camp to Command Hub level 3 and their first research, then steps aside.
 - Goods in storage fold away under the storage chip at the top; tap it to see what's in stock.
 - Warning labels over buildings (no worker, needs carriers, needs food...) only pop up once a building has been waiting 20 seconds, and never while a carrier is already on the way.
 - Saves to the browser on this device.
@@ -59,6 +60,7 @@ The game is hosted on Netlify (`netlify.toml`): build `npm run build`, publish `
   - `jobs.ts` colonist jobs: building, hauling, working.
   - `path.ts` walking routes. `doors.ts` where each building's doors are, and walks that go round buildings. `roads.ts` road planning.
   - `rules.ts` placement and stats. `game.ts` player actions and the simulation step.
+  - `research.ts` the research tree, what each project costs, and what it changes.
 - `src/render/` Babylon.js scene, stand-in models made from primitives (to be replaced by Blender `.glb` models), colonists carrying crates. Each building turns its door towards its road, and `scale.ts` sets how big buildings and colonists are drawn, so colonists fit through the doors.
 - `src/ui/` the touch HUD: goods, goals, build menu, road tool, building and site panels.
 - `tests/` Vitest tests for the rules, and `playthrough.test.ts`, a scripted player that plays the goals on real maps and logs how long each step takes.

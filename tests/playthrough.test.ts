@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { total } from '../src/sim/bag';
 import { BUILDABLE, BUILDINGS, CONFIG, type Bag, type BuildingType } from '../src/sim/config';
-import { bestSpot, countOf, maxCountOf, placeBuilding, simulate, speedUp, startUpgrade, stats } from '../src/sim/game';
+import { bestSpot, countOf, maxCountOf, placeBuilding, researchBlocker, simulate, speedUp, startResearch, startUpgrade, stats } from '../src/sim/game';
+import { RESEARCH_BY_ID, researched, type ResearchId } from '../src/sim/research';
 import { connectRoad } from '../src/sim/roads';
 import { BIOME_IDS, type BiomeId } from '../src/sim/biomes';
 import { createGame, hub, type GameState } from '../src/sim/state';
@@ -11,7 +12,9 @@ import { createGame, hub, type GameState } from '../src/sim/state';
  * on a real generated map. It checks the whole chain works end to end and logs how long
  * each step takes, which is useful for balancing.
  */
-type Step = BuildingType | 'hub';
+type ResearchStep = `research:${ResearchId}`;
+type Step = BuildingType | 'hub' | ResearchStep;
+const isResearch = (step: Step): step is ResearchStep => step.startsWith('research:');
 
 const PLAN: Step[] = [
   'lumber',
@@ -21,9 +24,12 @@ const PLAN: Step[] = [
   'habitat',
   'lumber',
   'hub',
+  'lab',
+  'research:tools',
   'solar',
   'icedrill',
   'farm',
+  'research:extraction',
   'mine',
   'extractor',
   'habitat',
@@ -32,6 +38,7 @@ const PLAN: Step[] = [
   'solar',
   'depot',
   'hub',
+  'research:smelting',
   'habitat',
   'smelter',
   'solar',
@@ -47,6 +54,7 @@ function play(seed: number, biome?: BiomeId) {
   const run = (sec: number) => {
     simulate(s, sec);
     t += sec;
+    noteResearch();
   };
   const waitFor = (done: (s: GameState) => boolean, limit: number) => {
     const start = t;
@@ -54,8 +62,27 @@ function play(seed: number, biome?: BiomeId) {
     return done(s);
   };
   const mins = () => (t / 60).toFixed(1);
+  const pending: ResearchId[] = [];
+  /** Notes research as it finishes, in the timeline. */
+  const noteResearch = () => {
+    for (const id of [...pending]) {
+      if (!researched(s, id)) continue;
+      pending.splice(pending.indexOf(id), 1);
+      timeline.push(`${mins()} min  researched ${RESEARCH_BY_ID[id].name}`);
+    }
+  };
 
   for (const step of PLAN) {
+    if (isResearch(step)) {
+      // Like the goals ask: pick the project, then carry on building while it runs.
+      const id = step.slice('research:'.length) as ResearchId;
+      // The Lab may still be busy with the last project.
+      waitFor(() => !researchBlocker(s, id), 900);
+      const r = startResearch(s, id);
+      if (!r.ok) throw new Error(`research ${id}: ${r.reason}`);
+      pending.push(id);
+      continue;
+    }
     if (step === 'hub') {
       const target = hub(s).level + 1;
       // A player saves up first: wait until the materials are mostly in stock.
@@ -79,7 +106,9 @@ function play(seed: number, biome?: BiomeId) {
   }
   const ok = waitFor((x) => (x.made.circuits ?? 0) >= 1, 1200);
   timeline.push(`${mins()} min  first circuit${ok ? '' : ' (TIMED OUT)'}`);
-  return { s, t, timeline, ok };
+  const studied = waitFor(() => pending.length === 0, 900);
+  if (!studied) timeline.push(`still researching ${pending.join(', ')} (TIMED OUT)`);
+  return { s, t, timeline, ok: ok && studied };
 }
 
 describe('play-through', () => {

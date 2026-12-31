@@ -19,6 +19,7 @@ export const ICON = {
   link: svg('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round"/>'),
   up: svg('<path d="M12 4l7 8h-4v8H9v-8H5z" fill="currentColor"/>'),
   lock: svg('<rect x="5" y="10" width="14" height="11" rx="2" fill="currentColor"/><path d="M8 10V7a4 4 0 0 1 8 0v3" stroke="currentColor" stroke-width="2.2" fill="none"/>'),
+  flask: svg('<path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3" fill="none" stroke="#b18cff" stroke-width="2" stroke-linejoin="round"/><path d="M7.5 16h9l1.5 3H6z" fill="#b18cff"/>'),
   wait: svg('<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v5l3 2" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/>'),
 };
 
@@ -54,4 +55,5 @@ export const CARD_ART: Record<BuildingType, string> = {
   beacon: art('<path d="M30 38V8" stroke="#c9d1e2" stroke-width="2.5"/><path d="M22 38l8-10 8 10" stroke="#c9d1e2" stroke-width="2" fill="none"/><path d="M30 12a10 10 0 0 1 12-8" stroke="#e9eef7" stroke-width="3" fill="none"/><circle cx="30" cy="6" r="3" fill="#53f0e0"/><path d="M12 24a20 20 0 0 1 8-14M48 24a20 20 0 0 0-8-14" stroke="#53f0e0" stroke-width="1.4" fill="none"/>'),
   smelter: art('<path d="M10 38l4-22h20l4 22z" fill="#4a5268"/><rect x="20" y="28" width="10" height="6" fill="#ff8a3c"/><rect x="38" y="4" width="7" height="34" fill="#c9d1e2"/><rect x="38" y="2" width="7" height="3" fill="#ff8a3c"/>'),
   fabricator: art('<rect x="8" y="14" width="36" height="22" rx="2" fill="#e9eef7"/><path d="M8 22h36M8 30h36" stroke="#3fe0c5" stroke-width="1.6"/><rect x="12" y="18" width="12" height="8" fill="#203d7a"/><path d="M48 14V6" stroke="#c9d1e2" stroke-width="2"/><path d="M42 8a8 6 0 0 1 12 0z" fill="#e9eef7"/>'),
+  lab: art('<rect x="8" y="18" width="36" height="18" rx="2" fill="#e9eef7"/><path d="M8 25h36" stroke="#3fe0c5" stroke-width="1.6"/><path d="M18 18a10 10 0 0 1 20 0z" fill="#9fd8ff"/><path d="M33 12l10-6" stroke="#c9d1e2" stroke-width="3"/><rect x="12" y="28" width="7" height="8" fill="#203d7a"/><path d="M49 36V10" stroke="#c9d1e2" stroke-width="2"/><circle cx="49" cy="9" r="2.5" fill="#b18cff"/>'),
 };

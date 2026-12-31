@@ -1,4 +1,5 @@
 import { BUILDINGS, CONFIG, OPEN, type BuildingType } from './config';
+import { extraHousing, powerGenFactor, storageFactor } from './research';
 import { territory } from './territory';
 import { hub, idx, inBounds, type Building, type GameState } from './state';
 
@@ -38,11 +39,12 @@ export function stats(s: GameState): Stats {
   let storageCap = 0;
   for (const b of s.buildings) {
     const d = BUILDINGS[b.type];
-    powerGen += lv(d.powerGen, b.level);
+    powerGen += Math.round(lv(d.powerGen, b.level) * powerGenFactor(s, b.type));
     if (!b.paused) powerUse += lv(d.powerUse, b.level);
-    popCap += lv(d.population, b.level);
+    if (b.level >= 1) popCap += lv(d.population, b.level) + extraHousing(s, b.type);
     storageCap += lv(d.storage, b.level);
   }
+  storageCap = Math.floor(storageCap * storageFactor(s));
   let free = 0;
   let workers = 0;
   let builders = 0;
