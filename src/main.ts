@@ -1,7 +1,22 @@
 import './style.css';
 import { World } from './render/world';
 import { BUILDINGS, type BuildingType } from './sim/config';
-import { advance, bestSpot, canPlace, cancelSite, demolish, hubLevel, placeBuilding, speedUp, startUpgrade, togglePause } from './sim/game';
+import {
+  advance,
+  bestSpot,
+  cancelResearch,
+  canPlace,
+  cancelSite,
+  demolish,
+  finishResearch,
+  hubLevel,
+  placeBuilding,
+  speedUp,
+  startResearch,
+  startUpgrade,
+  togglePause,
+} from './sim/game';
+import { RESEARCH_BY_ID, type ResearchId } from './sim/research';
 import { facing } from './sim/doors';
 import { connected } from './sim/path';
 import { buildRoad, connectRoad, removeRoad, snapRoadTile } from './sim/roads';
@@ -118,6 +133,31 @@ function act(action: string, arg?: string) {
       ui.mode = ui.mode.kind === 'road' ? { kind: 'view' } : { kind: 'road', anchor: null, remove: false };
       select(null);
       break;
+    case 'research':
+      ui.mode = ui.mode.kind === 'research' ? { kind: 'view' } : { kind: 'research' };
+      select(null);
+      break;
+    case 'research-pick':
+      ui.researchSel = arg as ResearchId;
+      break;
+    case 'research-start': {
+      const r = startResearch(state, arg as ResearchId);
+      hud.toast(r.ok ? 'Research picked. Carriers will bring the goods to the Lab' : r.reason);
+      if (r.ok) save(state);
+      break;
+    }
+    case 'research-finish': {
+      const r = finishResearch(state, arg as ResearchId);
+      if (!r.ok) hud.toast(r.reason);
+      else save(state);
+      break;
+    }
+    case 'research-cancel': {
+      const r = cancelResearch(state, arg as ResearchId);
+      hud.toast(r.ok ? 'Research cancelled. Its goods are back in storage' : r.reason);
+      if (r.ok) save(state);
+      break;
+    }
     case 'road-remove':
       if (ui.mode.kind === 'road') ui.mode = { kind: 'road', anchor: null, remove: !ui.mode.remove };
       break;
@@ -330,6 +370,8 @@ canvas.addEventListener('pointercancel', (e) => {
   if (pointers.size === 0) multi = false;
 });
 
+/** Research finished so far, so the player hears when a project completes. */
+let researchDone = state.research?.done.length ?? 0;
 let lastHud = 0;
 let lastSave = Date.now();
 let lastFrame = Date.now();
@@ -338,6 +380,9 @@ world.engine.runRenderLoop(() => {
   if (document.visibilityState === 'visible') playtime += Math.min(1, Math.max(0, (now - lastFrame) / 1000));
   lastFrame = now;
   advance(state, now);
+  const done = state.research?.done ?? [];
+  if (done.length > researchDone) hud.toast(`Research complete: ${RESEARCH_BY_ID[done[done.length - 1]].name}`);
+  researchDone = done.length;
   world.sync(state);
   const m = ui.mode;
   const selected = m.kind === 'view' && ui.selected != null ? byId(state, ui.selected) ?? null : null;

@@ -41,9 +41,10 @@ export type BuildingType =
   | 'extractor'
   | 'beacon'
   | 'smelter'
-  | 'fabricator';
+  | 'fabricator'
+  | 'lab';
 
-export type Kind = 'hub' | 'storage' | 'housing' | 'power' | 'gatherer' | 'forester' | 'producer' | 'beacon';
+export type Kind = 'hub' | 'storage' | 'housing' | 'power' | 'gatherer' | 'forester' | 'producer' | 'beacon' | 'research';
 
 export interface LevelDef {
   /** Materials carriers must bring to the site for this level. */
@@ -334,6 +335,22 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     recipe: { in: { steel: 1, lumenite: 2 }, out: { circuits: 1 }, sec: [12, 9, 7] },
     powerUse: [5, 8, 11],
   },
+  lab: {
+    type: 'lab',
+    name: 'Research Lab',
+    blurb: 'A scientist works on research here. Pick a project and carriers bring the goods it needs.',
+    kind: 'research',
+    size: 2,
+    unlock: 2,
+    maxCount: [0, 1, 1],
+    levels: [
+      { cost: { planks: 6, stone: 6 }, work: 30 },
+      { cost: { planks: 8, stone: 6, lumenite: 4 }, work: 60 },
+      { cost: { planks: 8, stone: 8, steel: 4 }, work: 120 },
+    ],
+    workers: 1,
+    powerUse: [2, 3, 4],
+  },
 };
 
 /** Order buildings appear in the build menu. */
@@ -345,6 +362,7 @@ export const BUILDABLE: BuildingType[] = [
   'habitat',
   'solar',
   'depot',
+  'lab',
   'icedrill',
   'farm',
   'mine',
@@ -399,6 +417,11 @@ export const CONFIG = {
   maxRoadTiles: 80,
   /** A building waiting on a colonist, a carrier or goods only gets a warning label after this long. */
   alertDelaySec: 20,
-  /** The goals checklist is shown until the Command Hub reaches this level. */
-  goalsUntilHub: 3,
+  /** Each Lab level above the first makes research this much faster. */
+  researchLabBonus: 0.1,
+  /** The Lab gets a second research slot at this Command Hub level. */
+  researchSecondSlotHub: 6,
+  /** Crystals to finish a day of research. Longer waits cost less per hour: price = this × days ^ curve. */
+  researchCrystalsPerDay: 100,
+  researchCrystalCurve: 0.8,
 };

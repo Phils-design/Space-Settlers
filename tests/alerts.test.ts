@@ -92,15 +92,27 @@ describe('building labels', () => {
 });
 
 describe('goals', () => {
-  it('walk a new player to Command Hub level 3, then step aside', () => {
+  it('walk a new player through Command Hub 3 and their first research, then step aside', () => {
     const s = blank();
     expect(showGoals(s)).toBe(true);
-    expect(goalList(s)[goalList(s).length - 1][0]).toBe('Upgrade the Command Hub to level 3');
+    expect(goalList(s)[goalList(s).length - 1][0]).toBe('Start your first tier 3 research');
     for (let level = 2; level <= 3; level++) {
       s.stock = { planks: 100, stone: 100, ore: 50, lumenite: 50 };
       startUpgrade(s, hub(s).id);
       speedUp(s, hub(s).id);
-      expect(showGoals(s)).toBe(level < 3);
+      // Reaching Command Hub 3 no longer ends the goals: the research ones are still to do.
+      expect(showGoals(s)).toBe(true);
     }
+    const research = (text: string) => goalList(s).find(([t]) => t.startsWith(text))![1];
+    s.stock = { planks: 100, stone: 100 };
+    built(s, 'lab', 56, 51);
+    expect(research('Build a Research Lab')).toBe(true);
+    expect(research('Research Hand Tools')).toBe(false);
+    s.research = { done: ['tools', 'extraction'], active: [{ id: 'smelting', started: false, left: 360 }] };
+    expect(research('Research Hand Tools')).toBe(true);
+    expect(research('Research Extraction')).toBe(true);
+    expect(research('Start your first tier 3 research')).toBe(true);
+    // Once every goal is done, the checklist steps aside.
+    expect(showGoals(s)).toBe(goalList(s).some(([, done]) => !done));
   });
 });

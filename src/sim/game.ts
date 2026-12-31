@@ -2,6 +2,25 @@ import { add, entries, get, total } from './bag';
 import { BUILDINGS, CONFIG, GOOD_INFO, type Bag, type BuildingType, type Good } from './config';
 import { abandonSite, assignJobs, findNode, findPlantSpot, release, releaseWorker, tidySites, updateColonists, workAllowed, workerInside } from './jobs';
 import { connected, forgetField } from './path';
+import {
+  activeResearch,
+  comingSoon,
+  deliveredFor,
+  hubNeeded,
+  labOf,
+  labSpeed,
+  missingFor,
+  powerSpeed,
+  recipeOut,
+  RESEARCH_BY_ID,
+  researchCost,
+  researched,
+  researchOf,
+  researchSec,
+  researchSlots,
+  workSpeed,
+  type ResearchId,
+} from './research';
 import { roadReach } from './roads';
 import { buildBlocker, canPlace, fail, hubLevel, isStorage, lv, OK, stats, type Result } from './rules';
 import { addColonist, byId, colonistById, hub, newBuilding, type Building, type GameState } from './state';
@@ -143,6 +162,133 @@ export function demolish(s: GameState, id: number): Result {
   return OK;
 }
 
+// ---------- research ----------
+
+/** Why a project can't be started right now, or null. */
+export function researchBlocker(s: GameState, id: ResearchId): string | null {
+  const r = RESEARCH_BY_ID[id];
+  if (researched(s, id)) return 'Already researched';
+  if (activeResearch(s, id)) return 'Already underway';
+  const soon = comingSoon(r);
+  if (soon) return soon;
+  if (hubLevel(s) < hubNeeded(r)) return r.tier <= BUILDINGS.lab.unlock ? `Unlocks with the Research Lab at Command Hub level ${BUILDINGS.lab.unlock}` : `Needs Command Hub level ${hubNeeded(r)}`;
+  const first = r.needs.find((n) => !researched(s, n));
+  if (first) return `Research ${RESEARCH_BY_ID[first].name} first`;
+  if (!labOf(s)) return 'Build a Research Lab first';
+  if (researchOf(s).active.length >= researchSlots(s))
+    return researchSlots(s) < 2 ? `The Lab is busy. A second slot opens at Command Hub level ${CONFIG.researchSecondSlotHub}` : 'Both Lab slots are busy';
+  return null;
+}
+
+/** Picks a project. Carriers bring its goods to the Lab, then the timer starts. */
+export function startResearch(s: GameState, id: ResearchId): Result {
+  const blocked = researchBlocker(s, id);
+  if (blocked) return fail(blocked);
+  researchOf(s).active.push({ id, started: false, left: researchSec(RESEARCH_BY_ID[id]) });
+  return OK;
+}
+
+/** Calls off a project. Every good it took goes back into storage. */
+export function cancelResearch(s: GameState, id: ResearchId): Result {
+  const a = activeResearch(s, id);
+  if (!a) return fail('Not underway');
+  const lab = labOf(s);
+  const back = a.started ? researchCost(RESEARCH_BY_ID[id]) : (deliveredFor(s).get(id) ?? {});
+  for (const [g, n] of entries(back)) {
+    add(s.stock, g, n);
+    if (!a.started && lab) add(lab.inv, g, -n);
+  }
+  researchOf(s).active = researchOf(s).active.filter((x) => x !== a);
+  return OK;
+}
+
+/** Seconds of research left on a project, at the Lab's speed. */
+export function researchLeft(s: GameState, id: ResearchId): number {
+  const a = activeResearch(s, id);
+  return a ? a.left / labSpeed(labOf(s)) : researchSec(RESEARCH_BY_ID[id]) / labSpeed(labOf(s));
+}
+
+/** Crystals to finish a project now: about 100 for a day left, a little less per hour for longer waits. */
+export function researchFinishCost(s: GameState, id: ResearchId): number {
+  const days = researchLeft(s, id) / 86400;
+  return Math.max(1, Math.ceil(CONFIG.researchCrystalsPerDay * days ** CONFIG.researchCrystalCurve));
+}
+
+/** What stops finishing a project with crystals, or null. Goods not at the Lab yet come out of storage. */
+export function researchFinishBlocker(s: GameState, id: ResearchId): string | null {
+  const a = activeResearch(s, id);
+  if (!a) return 'Not underway';
+  if (!a.started) {
+    for (const [g, n] of entries(missingFor(s, id))) {
+      const have = Math.max(0, Math.floor(get(s.stock, g) - get(s.reserved, g)));
+      if (have < n) return `Needs ${n - have} more ${goodName(g)} in storage`;
+    }
+  }
+  const cost = researchFinishCost(s, id);
+  if (s.crystals < cost) return `Needs ${cost} crystals`;
+  return null;
+}
+
+export function finishResearch(s: GameState, id: ResearchId): Result {
+  const blocked = researchFinishBlocker(s, id);
+  if (blocked) return fail(blocked);
+  const a = activeResearch(s, id)!;
+  s.crystals -= researchFinishCost(s, id);
+  if (!a.started) {
+    const lab = labOf(s);
+    for (const [g, n] of entries(deliveredFor(s).get(id) ?? {})) if (lab) add(lab.inv, g, -n);
+    for (const [g, n] of entries(missingFor(s, id))) add(s.stock, g, -n);
+  }
+  completeResearch(s, id);
+  return OK;
+}
+
+function completeResearch(s: GameState, id: ResearchId) {
+  const rs = researchOf(s);
+  rs.active = rs.active.filter((a) => a.id !== id);
+  if (!rs.done.includes(id)) rs.done.push(id);
+  // Research can change what buildings hold or make, so let the HUD and caches know.
+  s.buildingsRev++;
+}
+
+/**
+ * Runs the Lab for `dt` seconds. Projects start once all their goods are there; the timer only runs
+ * while the scientist is inside, and slows like any other building when power is short.
+ */
+export function researchStep(s: GameState, dt: number, powerRatio: number) {
+  const lab = labOf(s);
+  if (!lab || lab.site) return;
+  const got = deliveredFor(s);
+  // Goods that arrive after their project was finished or called off go back into storage.
+  const kept: Bag = {};
+  for (const bag of got.values()) for (const [g, n] of entries(bag)) add(kept, g, n);
+  for (const [g, n] of entries(lab.inv)) {
+    const spare = n - get(kept, g);
+    if (spare > 0) {
+      add(lab.inv, g, -spare);
+      add(s.stock, g, spare);
+    }
+  }
+  const rs = s.research;
+  if (!rs?.active.length) return;
+  for (const a of rs.active) {
+    if (a.started) continue;
+    const cost = researchCost(RESEARCH_BY_ID[a.id]);
+    const have = got.get(a.id) ?? {};
+    if (entries(cost).every(([g, n]) => get(have, g) >= n)) {
+      for (const [g, n] of entries(cost)) add(lab.inv, g, -n);
+      a.started = true;
+    }
+  }
+  if (lab.paused || !workerInside(s, lab)) return;
+  const rate = labSpeed(lab) * powerSpeed(s, powerRatio);
+  for (const a of [...rs.active]) {
+    if (!a.started) continue;
+    a.left -= dt * rate;
+    if (a.left <= 1e-9) completeResearch(s, a.id);
+  }
+}
+
 // ---------- simulation ----------
 
 function produce(s: GameState, dt: number, powerRatio: number) {
@@ -156,9 +302,9 @@ function produce(s: GameState, dt: number, powerRatio: number) {
       for (const [g, n] of entries(r.in)) add(b.inv, g, -n);
       b.progress = 1e-6;
     }
-    b.progress += (dt / lv(r.sec, b.level)) * (d.powerUse ? powerRatio : 1);
+    b.progress += ((dt * workSpeed(s, b.type)) / lv(r.sec, b.level)) * (d.powerUse ? powerSpeed(s, powerRatio) : 1);
     if (b.progress >= 1) {
-      for (const [g, n] of entries(r.out)) {
+      for (const [g, n] of entries(recipeOut(s, b.type, r.out))) {
         add(b.out, g, n);
         add(s.made, g, n);
       }
@@ -208,19 +354,22 @@ export function step(s: GameState, dt: number) {
   }
   updateColonists(s, dt, completeSite);
   produce(s, dt, st.powerRatio);
+  researchStep(s, dt, st.powerRatio);
 }
 
 /** Advance the colony to `now` (epoch ms), in small steps so long gaps (app closed) still play out. */
 export function advance(s: GameState, now: number) {
-  let gap = (now - s.time) / 1000;
-  if (gap <= 0) return;
-  if (gap > CONFIG.maxCatchUpSec) gap = CONFIG.maxCatchUpSec;
+  const away = (now - s.time) / 1000;
+  if (away <= 0) return;
+  let gap = Math.min(away, CONFIG.maxCatchUpSec);
   const stepSec = gap > 1 ? 0.25 : gap;
   while (gap > 1e-6) {
     const dt = Math.min(stepSec, gap);
     step(s, dt);
     gap -= dt;
   }
+  // The colony only catches up a few minutes, but research runs on the clock: the rest of the time away counts too.
+  if (away > CONFIG.maxCatchUpSec) researchStep(s, away - CONFIG.maxCatchUpSec, stats(s).powerRatio);
   s.time = now;
 }
 
@@ -253,6 +402,18 @@ export function shortages(s: GameState, b: Building): Good[] {
   return entries(missingForSite(b))
     .filter(([g, n]) => get(st.incoming, g) < n && available(s, g) < 1)
     .map(([g]) => g);
+}
+
+/** Goods the Lab is stuck on: needed for research, not all on the way, and none to be had. */
+export function labShortages(s: GameState): Good[] {
+  const lab = labOf(s);
+  if (!lab) return [];
+  const short = new Set<Good>();
+  for (const a of s.research?.active ?? []) {
+    if (a.started) continue;
+    for (const [g, n] of entries(missingFor(s, a.id))) if (get(lab.incoming, g) < n && available(s, g) < 1) short.add(g);
+  }
+  return [...short];
 }
 
 /** Goods waiting at a building that storage has no room left for, so carriers won't take them. */
@@ -292,6 +453,10 @@ export function buildingStatus(s: GameState, b: Building): string[] {
     }
     if (d.gather && b.worker != null && findNode(s, b) < 0) out.push(d.gather.node === 'tree' ? 'No grown trees in reach. A Grove Keeper can plant more' : 'No rocks left in reach');
     if (d.plant && b.worker != null && findPlantSpot(s, b) < 0) out.push('No room to plant, or the grove is full');
+    if (b.type === 'lab' && b === labOf(s)) {
+      const short = labShortages(s);
+      if (short.length) out.push(`Research is waiting for ${short.map(goodName).join(' and ')}: none in storage`);
+    }
   }
   if (isStorage(b)) {
     const full = entries(s.stock).filter(([, n]) => n >= stats(s).storageCap);

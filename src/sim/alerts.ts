@@ -1,6 +1,7 @@
 import { entries, get, total } from './bag';
 import { BUILDINGS, CONFIG } from './config';
-import { goodName, siteState, storageFullOf } from './game';
+import { goodName, labShortages, researchBlocker, siteState, storageFullOf } from './game';
+import { labOf, RESEARCH } from './research';
 import { connected } from './path';
 import type { Building, GameState } from './state';
 
@@ -35,6 +36,12 @@ export function buildingIssue(s: GameState, b: Building): Issue | null {
   if (!d.workers) return null;
   if (b.paused) return { text: 'Paused', wait: false };
   if (b.worker == null) return { text: 'No worker', wait: true };
+  if (b.type === 'lab' && b === labOf(s)) {
+    const short = labShortages(s);
+    if (short.length) return { text: `Needs ${goodName(short[0])}`, wait: true };
+    if (!s.research?.active.length && RESEARCH.some((r) => !researchBlocker(s, r.id))) return { text: 'Pick research', wait: true };
+    return null;
+  }
   if (total(b.out) >= CONFIG.outCap) {
     if (storageFullOf(s, b).length) return { text: 'Storage full', wait: true };
     return total(b.outReserved) > 0 ? null : { text: 'Needs carriers', wait: true };

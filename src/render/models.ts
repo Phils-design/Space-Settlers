@@ -408,6 +408,26 @@ const fabricator: ModelFn = (scene, m, level) => {
   return root;
 };
 
+/** A white lab block with an observatory dome and a telescope, and a mast that grows with each level. */
+const lab: ModelFn = (scene, m, level) => {
+  const root = new TransformNode('lab', scene);
+  part(box(scene, 3, 1.7, 2.4), root, m.white, V(0, 0.85, -0.4));
+  part(box(scene, 3.02, 0.08, 2.42), root, m.cyan, V(0, 1.3, -0.4));
+  part(box(scene, 1, 0.55, 0.05), root, m.panel, V(0.6, 0.95, 0.82));
+  door(scene, m, root, 'lab', level);
+  dome(scene, m, root, 0.85, 1.7, 0.45, -0.55);
+  const scope = part(cyl(scene, 1.4, 0.32, 12, 0.26), root, m.metal, V(0.85, 2.75, -0.2));
+  scope.rotation.x = 0.9;
+  scope.rotation.y = -0.5;
+  const mast = 1.2 + level * 0.5;
+  part(cyl(scene, mast, 0.1, 6), root, m.metal, V(-1.15, 1.7 + mast / 2, -1.25));
+  part(MeshBuilder.CreateSphere('tip', { diameter: 0.28, segments: 8 }, scene), root, m.vio, V(-1.15, 1.75 + mast, -1.25));
+  if (level >= 2) part(box(scene, 0.9, 0.9, 0.9), root, m.white, V(-1.05, 0.45, 1.25));
+  if (level >= 3) part(cyl(scene, 0.25, 1.4, 16), root, m.trim, V(0.45, 1.85, -0.55));
+  levelLights(scene, m, root, level, 0.85, 1.55);
+  return root;
+};
+
 export const MODELS: Record<BuildingType, ModelFn> = {
   hub,
   habitat,
@@ -424,6 +444,7 @@ export const MODELS: Record<BuildingType, ModelFn> = {
   beacon,
   smelter,
   fabricator,
+  lab,
 };
 
 /** Suit accent colours, one per crew member (cycled). */
