@@ -5,6 +5,7 @@ import {
   canPlace,
   cancelSite,
   demolish,
+  devTopUp,
   placeBuilding,
   simulate,
   speedUp,
@@ -409,6 +410,18 @@ describe('speed-ups and upgrades', () => {
     expect(site.level).toBe(1);
     expect(s.crystals).toBeLessThan(crystals);
     expect(s.stock).toEqual({ planks: 7, stone: 8 });
+  });
+
+  it("the developer's top-up raises crystals to 9999 and never lowers them", () => {
+    const s = createGame(1, T0);
+    expect(s.crystals).toBe(CONFIG.startCrystals);
+    expect(CONFIG.devCrystals).toBe(9999);
+    expect(devTopUp(s)).toBe(9999 - CONFIG.startCrystals);
+    expect(s.crystals).toBe(9999);
+    expect(devTopUp(s)).toBe(0);
+    s.crystals = 12_000;
+    expect(devTopUp(s)).toBe(0);
+    expect(s.crystals).toBe(12_000);
   });
 
   it('upgrades wait for the Command Hub', () => {

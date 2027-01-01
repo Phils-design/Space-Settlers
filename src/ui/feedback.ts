@@ -60,6 +60,8 @@ export class FeedbackPanel {
   private dev: KeyCheck | 'unchecked' = 'unchecked';
   private devCheckedAt = 0;
   private devBusy = false;
+  /** Whether the HUD last heard that the developer's tools are on, so it is told when that changes. */
+  private devShown = !!getItem(STORE.devKey);
   private readonly q = <T extends HTMLElement = HTMLElement>(sel: string) => this.el.querySelector<T>(sel)!;
 
   constructor(
@@ -90,7 +92,7 @@ export class FeedbackPanel {
       <ol class="fb-list"></ol>
       <details class="fb-dev">
         <summary>Developer key<span class="fb-dev-tag"></span></summary>
-        <p>For the game's developer only. With the admin key set, your bugs and ideas skip review and go straight to the approved list. The key is checked with the feedback console when you save it, stays on this device and is sent only with your reports.</p>
+        <p>For the game's developer only. With the admin key set, your bugs and ideas skip review and go straight to the approved list, and the menu offers a crystal top-up for testing. The key is checked with the feedback console when you save it, stays on this device and is sent only with your reports.</p>
         <p>Each browser keeps its own copy: on iPhone, Safari and the Home Screen icon don't share one, so set it in the one you play.</p>
         <div class="fb-dev-row"><input type="password" class="fb-dev-key" autocomplete="off" spellcheck="false" placeholder="Paste the admin key" />
         <button class="btn ghost" data-fb="dev-save">Save</button></div>
@@ -109,6 +111,27 @@ export class FeedbackPanel {
 
   get open() {
     return !this.el.hidden;
+  }
+
+  /** A developer key is saved and the console hasn't turned it down, so the menu offers the developer's crystal top-up. */
+  get devOn() {
+    return !!getItem(STORE.devKey) && this.dev !== 'refused';
+  }
+
+  /**
+   * Checks the saved developer key with the console right now, for the developer's cheats.
+   * Only 'ok', the console confirming the admin key, may unlock one.
+   */
+  async confirmDev(): Promise<KeyCheck> {
+    const key = getItem(STORE.devKey);
+    if (!key) return 'refused';
+    const r = await checkDevKey(key);
+    if (r !== 'unknown' && getItem(STORE.devKey) === key) {
+      this.dev = r;
+      this.devCheckedAt = Date.now();
+      this.renderDev();
+    }
+    return r;
   }
 
   /** Reports with news the player hasn't looked at yet. */
@@ -261,6 +284,10 @@ export class FeedbackPanel {
     save.disabled = this.devBusy;
     save.textContent = this.devBusy ? 'Checking…' : 'Save';
     this.q<HTMLInputElement>('.fb-dev-key').placeholder = on ? 'A key is saved. Paste a new one to replace it' : 'Paste the admin key';
+    if (this.devShown !== this.devOn) {
+      this.devShown = this.devOn;
+      this.hooks.changed();
+    }
   }
 
   private async send() {
