@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CONFIG, OPEN, type BuildingType } from '../src/sim/config';
 import { buildingIssue, IssueWatch } from '../src/sim/alerts';
 import { buildingStatus, placeBuilding, simulate, speedUp, startUpgrade } from '../src/sim/game';
+import { stats } from '../src/sim/rules';
 import { buildRoad } from '../src/sim/roads';
 import { createGame, hub, type Building, type GameState } from '../src/sim/state';
 import { goalList, showGoals } from '../src/ui/hud';
@@ -77,6 +78,40 @@ describe('building labels', () => {
     mill.inv = {};
     expect(at(CONFIG.alertDelaySec + 6)).toBeUndefined();
     expect(at(2 * CONFIG.alertDelaySec + 6)).toBe('Needs timber');
+  });
+
+  it('say "Storage full" over the Command Hub and depots, not over the workplaces stuck behind it', () => {
+    const s = blank();
+    const depot = built(s, 'depot', 50, 51);
+    const mill = staffedMill(s);
+    const cap = stats(s).storageCap;
+    mill.out = { planks: CONFIG.outCap };
+    s.stock = { planks: cap };
+    expect(buildingIssue(s, mill)).toBeNull();
+    expect(buildingIssue(s, hub(s))).toEqual({ text: 'Storage full', wait: true });
+    expect(buildingIssue(s, depot)).toEqual({ text: 'Storage full', wait: true });
+    // Tapping the workplace still says why it's stopped.
+    expect(buildingStatus(s, mill).join()).toContain('Storage is full of planks');
+    // It waits 20 seconds like any other hold-up.
+    const watch = new IssueWatch();
+    expect(watch.update(s, T0).get(hub(s).id)).toBeUndefined();
+    const later = watch.update(s, T0 + CONFIG.alertDelaySec * 1000);
+    expect(later.get(hub(s).id)?.text).toBe('Storage full');
+    expect(later.get(depot.id)?.text).toBe('Storage full');
+    expect(later.has(mill.id)).toBe(false);
+    // With room again, the label goes and the workplace just waits for a carrier.
+    s.stock = { planks: cap - CONFIG.outCap - 1 };
+    expect(buildingIssue(s, hub(s))).toBeNull();
+    expect(buildingIssue(s, depot)).toBeNull();
+    expect(buildingIssue(s, mill)).toEqual({ text: 'Needs carriers', wait: true });
+  });
+
+  it("don't say storage is full just because a good is at the limit while nothing is stuck", () => {
+    const s = blank();
+    const mill = staffedMill(s);
+    s.stock = { stone: stats(s).storageCap };
+    mill.out = {};
+    expect(buildingIssue(s, hub(s))).toBeNull();
   });
 
   it("show straight away when it's the player's to fix", () => {

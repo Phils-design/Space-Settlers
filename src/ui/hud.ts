@@ -644,7 +644,8 @@ export class Hud {
         continue;
       }
       if (b.type === 'hub') {
-        if (st.powerUse > st.powerGen) out.push({ id: b.id, ...c, html: `<span class="pill warn">${ICON.power}Needs power</span>` });
+        const power = st.powerUse > st.powerGen ? `<span class="pill warn">${ICON.power}Needs power</span>` : '';
+        if (power || warn) out.push({ id: b.id, ...c, html: power + (warn ? `<span class="pill warn">${warn}</span>` : '') });
         continue;
       }
       if (warn) out.push({ id: b.id, ...c, html: `<span class="pill warn">${warn}</span>` });

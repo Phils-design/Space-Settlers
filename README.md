@@ -25,6 +25,7 @@ This branch holds **phase 0**: a single-player prototype that runs in the browse
 - A goals checklist that walks a new player from the first Lumber Camp to Command Hub level 3 and their first research, then steps aside.
 - Goods in storage fold away under the storage chip at the top; tap it to see what's in stock.
 - Warning labels over buildings (no worker, needs carriers, needs food...) only pop up once a building has been waiting 20 seconds, and never while a carrier is already on the way.
+- When storage is full, "Storage full" shows over the Command Hub and the depots, not over every workplace stuck behind it. The goods list shows the full goods in red, and the storage chip turns red too.
 - Saves to the browser on this device.
 
 ## Bugs and ideas

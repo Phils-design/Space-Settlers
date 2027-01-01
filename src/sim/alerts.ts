@@ -3,6 +3,7 @@ import { BUILDINGS, CONFIG } from './config';
 import { goodName, labShortages, researchBlocker, siteState, storageFullOf } from './game';
 import { labOf, RESEARCH } from './research';
 import { connected } from './path';
+import { isStorage } from './rules';
 import type { Building, GameState } from './state';
 
 // The short labels that pop up over buildings when something holds them up.
@@ -18,12 +19,26 @@ export interface Issue {
   wait: boolean;
 }
 
+const STORAGE_FULL = 'Storage full';
+
 /**
  * What's holding a building up right now, or null if nothing is. A hold-up that a colonist is already
  * on the way to sort out doesn't count: a carrier walking over to collect, or goods being brought in.
  * The Command Hub's power warning is handled by the HUD.
+ *
+ * Full storage is the colony's problem, not one building's, so "Storage full" only shows over the
+ * Command Hub and the depots, and only while it's holding a workplace up. The workplaces stuck behind
+ * it get no label of their own; the goods list shows which goods are full, in red.
  */
 export function buildingIssue(s: GameState, b: Building): Issue | null {
+  const issue = ownIssue(s, b);
+  if (issue?.text === STORAGE_FULL) return null;
+  if (!issue && isStorage(b) && s.buildings.some((o) => ownIssue(s, o)?.text === STORAGE_FULL)) return { text: STORAGE_FULL, wait: true };
+  return issue;
+}
+
+/** What's holding this one building up, with "Storage full" over the workplace that can't hand its goods in. */
+function ownIssue(s: GameState, b: Building): Issue | null {
   const d = BUILDINGS[b.type];
   if (b.site) {
     const st = siteState(s, b);
@@ -43,7 +58,7 @@ export function buildingIssue(s: GameState, b: Building): Issue | null {
     return null;
   }
   if (total(b.out) >= CONFIG.outCap) {
-    if (storageFullOf(s, b).length) return { text: 'Storage full', wait: true };
+    if (storageFullOf(s, b).length) return { text: STORAGE_FULL, wait: true };
     return total(b.outReserved) > 0 ? null : { text: 'Needs carriers', wait: true };
   }
   if (d.recipe && b.progress <= 0) {
