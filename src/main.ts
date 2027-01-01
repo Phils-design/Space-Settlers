@@ -8,6 +8,7 @@ import {
   canPlace,
   cancelSite,
   demolish,
+  devTopUp,
   finishResearch,
   hubLevel,
   placeBuilding,
@@ -107,11 +108,13 @@ const feedback = new FeedbackPanel({
   close: () => act('feedback-close'),
   changed: () => {
     ui.fbUnseen = feedback.unseen;
+    ui.dev = feedback.devOn;
     hud.render(state, ui);
   },
 });
 hudRoot.append(feedback.el);
 ui.fbUnseen = feedback.unseen;
+ui.dev = feedback.devOn;
 if (landed) setTimeout(() => hud.toast(`Welcome to ${biomeOf(state).name}`), 600);
 // See whether earlier reports have news, once the game has settled.
 setTimeout(() => void feedback.refresh(true, true), 4000);
@@ -133,6 +136,31 @@ function suggestSpot(type: BuildingType) {
 function select(id: number | null) {
   ui.selected = id;
   ui.confirmDemolish = false;
+}
+
+let devBusy = false;
+/**
+ * The developer's test top-up. The menu only shows it where a developer key is saved, and the key is
+ * checked with the feedback console on every press: only the admin key adds crystals.
+ */
+async function devCrystals() {
+  if (devBusy) return;
+  devBusy = true;
+  hud.toast('Checking your developer key…');
+  const r = await feedback.confirmDev();
+  devBusy = false;
+  if (r === 'ok') {
+    const added = devTopUp(state);
+    save(state);
+    ui.settings = false;
+    hud.toast(added ? `Developer top-up: you now have ${state.crystals} crystals` : `You already have ${state.crystals} crystals`);
+  } else
+    hud.toast(
+      r === 'refused'
+        ? "The feedback console didn't accept your developer key, so no crystals were added"
+        : "Couldn't reach the feedback console to check your key. Try again when you're online",
+    );
+  hud.render(state, ui);
 }
 
 function act(action: string, arg?: string) {
@@ -257,6 +285,9 @@ function act(action: string, arg?: string) {
       break;
     case 'feedback-close':
       feedback.hide();
+      break;
+    case 'dev-crystals':
+      void devCrystals();
       break;
     case 'reset':
       ui.confirmReset = true;

@@ -378,6 +378,8 @@ export const CONFIG = {
   startStock: { planks: 24, stone: 14, food: 8 } as Bag,
   startColonists: 4,
   startCrystals: 50,
+  /** The developer's test top-up: crystals are raised to this, only after the feedback console confirms the admin key. */
+  devCrystals: 9999,
   colonistSpawnSec: 4,
   /** Tiles per second on roads, and off-road for gatherers, for an unsuited colonist. */
   roadSpeed: 2.4,

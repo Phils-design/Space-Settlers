@@ -1,5 +1,5 @@
 import { entries, get, total } from '../sim/bag';
-import { BUILDABLE, BUILDINGS, GOOD_INFO, GOODS, type Bag, type BuildingType, type Good } from '../sim/config';
+import { BUILDABLE, BUILDINGS, CONFIG, GOOD_INFO, GOODS, type Bag, type BuildingType, type Good } from '../sim/config';
 import {
   buildBlocker,
   buildingStatus,
@@ -73,6 +73,8 @@ export interface UiState {
   savedAt?: number;
   /** Bug reports and ideas with news the player hasn't read yet. */
   fbUnseen?: number;
+  /** A developer key is saved on this device, so the menu shows the developer's crystal top-up. */
+  dev?: boolean;
 }
 
 export interface Projector {
@@ -261,6 +263,7 @@ export class Hud {
            <p>Prototype build. Your colony saves on this device automatically${ui.savedAt ? `, last saved ${fmtTime((Date.now() - ui.savedAt) / 1000)} ago` : ''}.</p>
            <p>Drag with one finger to move around the map. Twist two fingers to turn, slide them up or down to tilt, and pinch to zoom. With a mouse, right-drag turns and the wheel zooms. Long-press a tree, rock or deposit to see what's left in it.</p>
            <button class="btn ghost wide${ui.fbUnseen ? ' dot' : ''}" data-action="feedback">Report a bug or idea${ui.fbUnseen ? ` · ${ui.fbUnseen} new` : ''}</button>
+           ${ui.dev ? `<button class="btn violet wide" data-action="dev-crystals">${ICON.crystal} Developer: top up to ${CONFIG.devCrystals} crystals</button>` : ''}
            <div class="actions"><button class="btn ghost" data-action="settings">Close</button><button class="btn ghost" data-action="reset">New colony</button></div>
            <p class="version">Version ${__APP_VERSION__}</p>`,
     );

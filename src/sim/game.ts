@@ -106,6 +106,16 @@ export function speedUpBlocker(s: GameState, b: Building): string | null {
   return null;
 }
 
+/**
+ * The developer's test cheat: raises crystals to CONFIG.devCrystals (never lowers them).
+ * Only call it once the feedback console has confirmed the admin key. Returns how many were added.
+ */
+export function devTopUp(s: GameState): number {
+  const added = Math.max(0, CONFIG.devCrystals - s.crystals);
+  s.crystals += added;
+  return added;
+}
+
 export const goodName = (g: Good) => GOOD_INFO[g].name.toLowerCase();
 
 /** Units of a good that carriers could fetch right now, from storage or straight from buildings. */
